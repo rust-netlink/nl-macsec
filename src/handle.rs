@@ -35,7 +35,7 @@ impl MacsecHandle {
 
     /// Dump all MACsec SecYs of the current network namespace.
     pub async fn get_all(&self) -> Result<Vec<MacsecState>, MacsecError> {
-        let message = MacsecMessage::new(MacsecCmd::GetTxsc);
+        let message = MacsecMessage::new(MacsecCmd::GetTxSc);
         let mut stream =
             self.request(NLM_F_REQUEST | NLM_F_DUMP, message).await?;
 
@@ -259,10 +259,12 @@ mod tests {
     type NetlinkMsg = NetlinkMessage<GenlMessage<MacsecMessage>>;
 
     fn inner_message() -> NetlinkMsg {
-        NetlinkMessage::from(GenlMessage::from_payload(MacsecMessage {
-            cmd: MacsecCmd::GetTxsc,
-            attributes: vec![MacsecAttribute::Ifindex(3)],
-        }))
+        NetlinkMessage::from(GenlMessage::from_payload(
+            MacsecMessage::from_parts(
+                MacsecCmd::GetTxSc,
+                vec![MacsecAttribute::IfIndex(3)],
+            ),
+        ))
     }
 
     fn acknowledgement() -> NetlinkMsg {

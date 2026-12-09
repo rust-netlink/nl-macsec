@@ -4,10 +4,10 @@ use std::collections::HashSet;
 
 use netlink_packet_macsec::{
     MacSecCipherId, MacSecOffload, MacSecValidate, MacsecAttribute, MacsecCmd,
-    MacsecMessage, MacsecOffloadAttribute, MacsecRxscAttribute, MacsecRxscList,
-    MacsecRxscStatsAttribute, MacsecSaAttribute, MacsecSaList,
-    MacsecSaStatsAttribute, MacsecSecyAttribute, MacsecSecyStatsAttribute,
-    MacsecTxscStatsAttribute,
+    MacsecKeyId as PacketMacsecKeyId, MacsecMessage, MacsecOffloadAttribute,
+    MacsecRxScAttribute, MacsecRxScEntry, MacsecRxScStatsAttribute,
+    MacsecSaAttribute, MacsecSaEntry, MacsecSaStatsAttribute, MacsecSalt,
+    MacsecSecyAttribute, MacsecSecyStatsAttribute, MacsecTxScStatsAttribute,
 };
 
 use crate::{
@@ -59,22 +59,22 @@ impl MacsecTxSa {
 
     /// Build the [MacsecMessage] of the `cmd` request for this TX SA.
     ///
-    /// [MacsecCmd::AddTxsa] requires a key, a key ID and a non-zero PN.
-    /// [MacsecCmd::UpdTxsa] accepts only PN and active state; changing the
-    /// key requires adding a new SA. [MacsecCmd::DelTxsa] sends only the AN.
+    /// [MacsecCmd::AddTxSa] requires a key, a key ID and a non-zero PN.
+    /// [MacsecCmd::UpdateTxSa] accepts only PN and active state; changing the
+    /// key requires adding a new SA. [MacsecCmd::DeleteTxSa] sends only the AN.
     pub(crate) fn build(
         &self,
         cmd: MacsecCmd,
     ) -> Result<MacsecMessage, MacsecError> {
         match cmd {
-            MacsecCmd::AddTxsa => {
+            MacsecCmd::AddTxSa => {
                 if self.pn.is_none() {
                     return Err(invalid_input(
                         "a non-zero packet number is required to add a TX SA",
                     ));
                 }
             }
-            MacsecCmd::UpdTxsa | MacsecCmd::DelTxsa => (),
+            MacsecCmd::UpdateTxSa | MacsecCmd::DeleteTxSa => (),
             _ => {
                 return Err(invalid_input(
                     "the TX SA configuration only supports add, update and \
@@ -97,13 +97,13 @@ impl MacsecTxSa {
             },
         )?;
 
-        Ok(MacsecMessage {
+        Ok(MacsecMessage::from_parts(
             cmd,
-            attributes: vec![
-                MacsecAttribute::Ifindex(self.ifindex),
+            vec![
+                MacsecAttribute::IfIndex(self.ifindex),
                 MacsecAttribute::SaConfig(sa_config),
             ],
-        })
+        ))
     }
 }
 
@@ -137,7 +137,9 @@ impl MacsecRxSc {
         cmd: MacsecCmd,
     ) -> Result<MacsecMessage, MacsecError> {
         match cmd {
-            MacsecCmd::AddRxsc | MacsecCmd::UpdRxsc | MacsecCmd::DelRxsc => (),
+            MacsecCmd::AddRxSc
+            | MacsecCmd::UpdateRxSc
+            | MacsecCmd::DeleteRxSc => (),
             _ => {
                 return Err(invalid_input(
                     "the RX SC configuration only supports add, update and \
@@ -146,20 +148,20 @@ impl MacsecRxSc {
             }
         }
 
-        let mut rxsc_attrs = vec![MacsecRxscAttribute::Sci(self.sci)];
-        if cmd != MacsecCmd::DelRxsc
+        let mut rxsc_attrs = vec![MacsecRxScAttribute::Sci(self.sci)];
+        if cmd != MacsecCmd::DeleteRxSc
             && let Some(active) = self.active
         {
-            rxsc_attrs.push(MacsecRxscAttribute::Active(u8::from(active)));
+            rxsc_attrs.push(MacsecRxScAttribute::Active(active));
         }
 
-        Ok(MacsecMessage {
+        Ok(MacsecMessage::from_parts(
             cmd,
-            attributes: vec![
-                MacsecAttribute::Ifindex(self.ifindex),
-                MacsecAttribute::RxscConfig(rxsc_attrs),
+            vec![
+                MacsecAttribute::IfIndex(self.ifindex),
+                MacsecAttribute::RxScConfig(rxsc_attrs),
             ],
-        })
+        ))
     }
 }
 
@@ -205,15 +207,17 @@ impl MacsecRxSa {
 
     /// Build the [MacsecMessage] of the `cmd` request for this RX SA.
     ///
-    /// [MacsecCmd::AddRxsa] requires a key and a key ID. The PN and active
-    /// state are optional. [MacsecCmd::UpdRxsa] accepts only PN and active
+    /// [MacsecCmd::AddRxSa] requires a key and a key ID. The PN and active
+    /// state are optional. [MacsecCmd::UpdateRxSa] accepts only PN and active
     /// state; changing the key requires adding a new SA.
     pub(crate) fn build(
         &self,
         cmd: MacsecCmd,
     ) -> Result<MacsecMessage, MacsecError> {
         match cmd {
-            MacsecCmd::AddRxsa | MacsecCmd::UpdRxsa | MacsecCmd::DelRxsa => (),
+            MacsecCmd::AddRxSa
+            | MacsecCmd::UpdateRxSa
+            | MacsecCmd::DeleteRxSa => (),
             _ => {
                 return Err(invalid_input(
                     "the RX SA configuration only supports add, update and \
@@ -236,16 +240,16 @@ impl MacsecRxSa {
             },
         )?;
 
-        Ok(MacsecMessage {
+        Ok(MacsecMessage::from_parts(
             cmd,
-            attributes: vec![
-                MacsecAttribute::Ifindex(self.ifindex),
-                MacsecAttribute::RxscConfig(vec![MacsecRxscAttribute::Sci(
+            vec![
+                MacsecAttribute::IfIndex(self.ifindex),
+                MacsecAttribute::RxScConfig(vec![MacsecRxScAttribute::Sci(
                     self.sci,
                 )]),
                 MacsecAttribute::SaConfig(sa_config),
             ],
-        })
+        ))
     }
 }
 
@@ -268,15 +272,15 @@ impl MacsecOffload {
 
     /// Build the [MacsecMessage] of the offload update request.
     pub(crate) fn build(&self) -> MacsecMessage {
-        MacsecMessage {
-            cmd: MacsecCmd::UpdOffload,
-            attributes: vec![
-                MacsecAttribute::Ifindex(self.ifindex),
+        MacsecMessage::from_parts(
+            MacsecCmd::UpdateOffload,
+            vec![
+                MacsecAttribute::IfIndex(self.ifindex),
                 MacsecAttribute::Offload(vec![MacsecOffloadAttribute::Type(
                     self.offload,
                 )]),
             ],
-        }
+        )
     }
 }
 
@@ -301,11 +305,11 @@ fn build_sa_config(
 
     let mut attrs = vec![MacsecSaAttribute::An(fields.an)];
 
-    if cmd == MacsecCmd::DelTxsa || cmd == MacsecCmd::DelRxsa {
+    if cmd == MacsecCmd::DeleteTxSa || cmd == MacsecCmd::DeleteRxSa {
         return Ok(attrs);
     }
 
-    let update = cmd == MacsecCmd::UpdTxsa || cmd == MacsecCmd::UpdRxsa;
+    let update = cmd == MacsecCmd::UpdateTxSa || cmd == MacsecCmd::UpdateRxSa;
     if update
         && (fields.key.is_some()
             || fields.key_id.is_some()
@@ -331,7 +335,7 @@ fn build_sa_config(
                 "the packet number does not fit into 32 bits, use XPN",
             ));
         }
-    } else if cmd == MacsecCmd::AddTxsa {
+    } else if cmd == MacsecCmd::AddTxSa {
         return Err(invalid_input(
             "a non-zero packet number is required to add a TX SA",
         ));
@@ -364,7 +368,7 @@ fn build_sa_config(
             let ssci = fields.ssci.ok_or_else(|| {
                 invalid_input("the SSCI is required for an XPN SA")
             })?;
-            attrs.push(MacsecSaAttribute::Salt(salt.to_vec()));
+            attrs.push(MacsecSaAttribute::Salt(MacsecSalt::new(*salt)));
             attrs.push(MacsecSaAttribute::Ssci(ssci));
         } else if fields.salt.is_some() || fields.ssci.is_some() {
             return Err(invalid_input(
@@ -377,16 +381,16 @@ fn build_sa_config(
     }
 
     if let Some(active) = fields.active {
-        attrs.push(MacsecSaAttribute::Active(u8::from(active)));
+        attrs.push(MacsecSaAttribute::Active(active));
     }
 
     Ok(attrs)
 }
 
-fn pad_key_id(key_id: &[u8]) -> Vec<u8> {
-    let mut padded = key_id.to_vec();
-    padded.resize(MACSEC_KEYID_LEN, 0);
-    padded
+fn pad_key_id(key_id: &[u8]) -> PacketMacsecKeyId {
+    let mut padded = [0; MACSEC_KEYID_LEN];
+    padded[..key_id.len()].copy_from_slice(key_id);
+    PacketMacsecKeyId::new(padded)
 }
 
 fn invalid_input(msg: &str) -> MacsecError {
@@ -926,11 +930,11 @@ fn tx_sa_messages(
         if current_sa.active == Some(true) {
             let mut deactivate = MacsecTxSa::new(ifindex, current_sa.an);
             deactivate.active = Some(false);
-            messages.push(deactivate.build(MacsecCmd::UpdTxsa)?);
+            messages.push(deactivate.build(MacsecCmd::UpdateTxSa)?);
         }
         messages.push(
             MacsecTxSa::new(ifindex, current_sa.an)
-                .build(MacsecCmd::DelTxsa)?,
+                .build(MacsecCmd::DeleteTxSa)?,
         );
     }
 
@@ -938,7 +942,7 @@ fn tx_sa_messages(
         match current.iter().find(|sa| sa.an == wanted.an) {
             None => messages.push(
                 tx_sa_from_config(ifindex, wanted, xpn)
-                    .build(MacsecCmd::AddTxsa)?,
+                    .build(MacsecCmd::AddTxSa)?,
             ),
             Some(current_sa) => {
                 if sa_needs_replacement(wanted, current_sa, xpn)? {
@@ -946,15 +950,15 @@ fn tx_sa_messages(
                         let mut deactivate =
                             MacsecTxSa::new(ifindex, wanted.an);
                         deactivate.active = Some(false);
-                        messages.push(deactivate.build(MacsecCmd::UpdTxsa)?);
+                        messages.push(deactivate.build(MacsecCmd::UpdateTxSa)?);
                     }
                     messages.push(
                         MacsecTxSa::new(ifindex, wanted.an)
-                            .build(MacsecCmd::DelTxsa)?,
+                            .build(MacsecCmd::DeleteTxSa)?,
                     );
                     messages.push(
                         tx_sa_replacement(ifindex, wanted, current_sa, xpn)
-                            .build(MacsecCmd::AddTxsa)?,
+                            .build(MacsecCmd::AddTxSa)?,
                     );
                 } else {
                     let mut update = MacsecTxSa::new(ifindex, wanted.an);
@@ -971,7 +975,7 @@ fn tx_sa_messages(
                         changed = true;
                     }
                     if changed {
-                        messages.push(update.build(MacsecCmd::UpdTxsa)?);
+                        messages.push(update.build(MacsecCmd::UpdateTxSa)?);
                     }
                 }
             }
@@ -995,7 +999,7 @@ fn rx_sc_messages(
         }
         messages.push(
             MacsecRxSc::new(ifindex, current_sc.sci)
-                .build(MacsecCmd::DelRxsc)?,
+                .build(MacsecCmd::DeleteRxSc)?,
         );
     }
 
@@ -1006,7 +1010,7 @@ fn rx_sc_messages(
             None => {
                 let mut new_sc = MacsecRxSc::new(ifindex, wanted_sc.sci);
                 new_sc.active = wanted_sc.active;
-                messages.push(new_sc.build(MacsecCmd::AddRxsc)?);
+                messages.push(new_sc.build(MacsecCmd::AddRxSc)?);
             }
             Some(current_sc) => {
                 if wanted_sc.active.is_some()
@@ -1014,7 +1018,7 @@ fn rx_sc_messages(
                 {
                     let mut update = MacsecRxSc::new(ifindex, wanted_sc.sci);
                     update.active = wanted_sc.active;
-                    messages.push(update.build(MacsecCmd::UpdRxsc)?);
+                    messages.push(update.build(MacsecCmd::UpdateRxSc)?);
                 }
             }
         }
@@ -1051,11 +1055,11 @@ fn rx_sa_messages(
         if current_sa.active == Some(true) {
             let mut deactivate = MacsecRxSa::new(ifindex, sci, current_sa.an);
             deactivate.active = Some(false);
-            messages.push(deactivate.build(MacsecCmd::UpdRxsa)?);
+            messages.push(deactivate.build(MacsecCmd::UpdateRxSa)?);
         }
         messages.push(
             MacsecRxSa::new(ifindex, sci, current_sa.an)
-                .build(MacsecCmd::DelRxsa)?,
+                .build(MacsecCmd::DeleteRxSa)?,
         );
     }
 
@@ -1063,7 +1067,7 @@ fn rx_sa_messages(
         match current.iter().find(|sa| sa.an == wanted.an) {
             None => messages.push(
                 rx_sa_from_config(ifindex, sci, wanted, xpn)
-                    .build(MacsecCmd::AddRxsa)?,
+                    .build(MacsecCmd::AddRxSa)?,
             ),
             Some(current_sa) => {
                 if sa_needs_replacement(wanted, current_sa, xpn)? {
@@ -1071,17 +1075,17 @@ fn rx_sa_messages(
                         let mut deactivate =
                             MacsecRxSa::new(ifindex, sci, wanted.an);
                         deactivate.active = Some(false);
-                        messages.push(deactivate.build(MacsecCmd::UpdRxsa)?);
+                        messages.push(deactivate.build(MacsecCmd::UpdateRxSa)?);
                     }
                     messages.push(
                         MacsecRxSa::new(ifindex, sci, wanted.an)
-                            .build(MacsecCmd::DelRxsa)?,
+                            .build(MacsecCmd::DeleteRxSa)?,
                     );
                     messages.push(
                         rx_sa_replacement(
                             ifindex, sci, wanted, current_sa, xpn,
                         )
-                        .build(MacsecCmd::AddRxsa)?,
+                        .build(MacsecCmd::AddRxSa)?,
                     );
                 } else {
                     let mut update = MacsecRxSa::new(ifindex, sci, wanted.an);
@@ -1098,7 +1102,7 @@ fn rx_sa_messages(
                         changed = true;
                     }
                     if changed {
-                        messages.push(update.build(MacsecCmd::UpdRxsa)?);
+                        messages.push(update.build(MacsecCmd::UpdateRxSa)?);
                     }
                 }
             }
@@ -1166,7 +1170,7 @@ impl TryFrom<MacsecMessage> for MacsecState {
 
         for attr in message.attributes {
             match attr {
-                MacsecAttribute::Ifindex(value) => ifindex = Some(value),
+                MacsecAttribute::IfIndex(value) => ifindex = Some(value),
                 MacsecAttribute::Secy(attrs) => {
                     secy_seen = true;
                     for attr in attrs {
@@ -1185,48 +1189,46 @@ impl TryFrom<MacsecMessage> for MacsecState {
                                 secy.icv_len = value
                             }
                             MacsecSecyAttribute::Protect(value) => {
-                                secy.protect = value != 0
+                                secy.protect = value
                             }
-                            MacsecSecyAttribute::Replay(value) => {
-                                secy.replay = value != 0
+                            MacsecSecyAttribute::ReplayProtect(value) => {
+                                secy.replay = value
                             }
                             MacsecSecyAttribute::Oper(value) => {
-                                secy.operational = value != 0
+                                secy.operational = value
                             }
                             MacsecSecyAttribute::Validate(value) => {
                                 secy.validate = value
                             }
                             MacsecSecyAttribute::Encrypt(value) => {
-                                secy.encrypt = value != 0
+                                secy.encrypt = value
                             }
                             MacsecSecyAttribute::IncSci(value) => {
-                                secy.send_sci = value != 0
+                                secy.send_sci = value
                             }
                             MacsecSecyAttribute::Es(value) => {
-                                secy.end_station = value != 0
+                                secy.end_station = value
                             }
-                            MacsecSecyAttribute::Scb(value) => {
-                                secy.scb = value != 0
-                            }
+                            MacsecSecyAttribute::Scb(value) => secy.scb = value,
                             MacsecSecyAttribute::Pad
                             | MacsecSecyAttribute::Other(_) => (),
                             _ => (),
                         }
                     }
                 }
-                MacsecAttribute::TxsaList(list) => {
+                MacsecAttribute::TxSaList(list) => {
                     tx_sa = list
                         .iter()
                         .map(parse_sa)
                         .collect::<Result<Vec<_>, _>>()?;
                 }
-                MacsecAttribute::RxscList(list) => {
+                MacsecAttribute::RxScList(list) => {
                     rx_sc = list
                         .iter()
                         .map(parse_rx_sc)
                         .collect::<Result<Vec<_>, _>>()?;
                 }
-                MacsecAttribute::TxscStats(attrs) => {
+                MacsecAttribute::TxScStats(attrs) => {
                     tx_sc_stats = parse_tx_sc_stats(&attrs);
                 }
                 MacsecAttribute::SecyStats(attrs) => {
@@ -1239,7 +1241,7 @@ impl TryFrom<MacsecMessage> for MacsecState {
                         }
                     }
                 }
-                MacsecAttribute::RxscConfig(_)
+                MacsecAttribute::RxScConfig(_)
                 | MacsecAttribute::SaConfig(_) => {}
                 MacsecAttribute::Other(_) => (),
                 _ => (),
@@ -1270,16 +1272,16 @@ impl TryFrom<MacsecMessage> for MacsecState {
     }
 }
 
-fn parse_sa(list: &MacsecSaList) -> Result<MacsecSaState, MacsecError> {
+fn parse_sa(list: &MacsecSaEntry) -> Result<MacsecSaState, MacsecError> {
     let mut sa = MacsecSaState::default();
     for attr in &list.attributes {
         match attr {
             MacsecSaAttribute::An(value) => sa.an = *value,
-            MacsecSaAttribute::Active(value) => sa.active = Some(*value != 0),
+            MacsecSaAttribute::Active(value) => sa.active = Some(*value),
             MacsecSaAttribute::Pn32(value) => sa.pn = Some(u64::from(*value)),
             MacsecSaAttribute::Pn64(value) => sa.pn = Some(*value),
             MacsecSaAttribute::KeyId(value) => {
-                sa.key_id = MacsecKeyId::from_bytes(value)?;
+                sa.key_id = MacsecKeyId::from_bytes(value.as_bytes())?;
             }
             MacsecSaAttribute::Ssci(value) => sa.ssci = Some(*value),
             MacsecSaAttribute::Stats(attrs) => sa.stats = parse_sa_stats(attrs),
@@ -1293,22 +1295,20 @@ fn parse_sa(list: &MacsecSaList) -> Result<MacsecSaState, MacsecError> {
     Ok(sa)
 }
 
-fn parse_rx_sc(list: &MacsecRxscList) -> Result<MacsecRxScState, MacsecError> {
+fn parse_rx_sc(list: &MacsecRxScEntry) -> Result<MacsecRxScState, MacsecError> {
     let mut rx_sc = MacsecRxScState::default();
     for attr in &list.attributes {
         match attr {
-            MacsecRxscAttribute::Sci(value) => rx_sc.sci = *value,
-            MacsecRxscAttribute::Active(value) => {
-                rx_sc.active = Some(*value != 0)
-            }
-            MacsecRxscAttribute::SaList(list) => {
+            MacsecRxScAttribute::Sci(value) => rx_sc.sci = *value,
+            MacsecRxScAttribute::Active(value) => rx_sc.active = Some(*value),
+            MacsecRxScAttribute::SaList(list) => {
                 rx_sc.sa_list =
                     list.iter().map(parse_sa).collect::<Result<Vec<_>, _>>()?;
             }
-            MacsecRxscAttribute::Stats(attrs) => {
+            MacsecRxScAttribute::Stats(attrs) => {
                 rx_sc.stats = parse_rx_sc_stats(attrs)
             }
-            MacsecRxscAttribute::Pad | MacsecRxscAttribute::Other(_) => (),
+            MacsecRxScAttribute::Pad | MacsecRxScAttribute::Other(_) => (),
             _ => (),
         }
     }
@@ -1350,60 +1350,60 @@ fn parse_secy_stats(attrs: &[MacsecSecyStatsAttribute]) -> MacsecSecyStats {
     stats
 }
 
-fn parse_tx_sc_stats(attrs: &[MacsecTxscStatsAttribute]) -> MacsecTxScStats {
+fn parse_tx_sc_stats(attrs: &[MacsecTxScStatsAttribute]) -> MacsecTxScStats {
     let mut stats = MacsecTxScStats::default();
     for attr in attrs {
         match attr {
-            MacsecTxscStatsAttribute::OutPktsProtected(v) => {
+            MacsecTxScStatsAttribute::OutPktsProtected(v) => {
                 stats.out_pkts_protected = *v
             }
-            MacsecTxscStatsAttribute::OutPktsEncrypted(v) => {
+            MacsecTxScStatsAttribute::OutPktsEncrypted(v) => {
                 stats.out_pkts_encrypted = *v
             }
-            MacsecTxscStatsAttribute::OutOctetsProtected(v) => {
+            MacsecTxScStatsAttribute::OutOctetsProtected(v) => {
                 stats.out_octets_protected = *v
             }
-            MacsecTxscStatsAttribute::OutOctetsEncrypted(v) => {
+            MacsecTxScStatsAttribute::OutOctetsEncrypted(v) => {
                 stats.out_octets_encrypted = *v
             }
-            MacsecTxscStatsAttribute::Other(_) => (),
+            MacsecTxScStatsAttribute::Other(_) => (),
             _ => (),
         }
     }
     stats
 }
 
-fn parse_rx_sc_stats(attrs: &[MacsecRxscStatsAttribute]) -> MacsecRxScStats {
+fn parse_rx_sc_stats(attrs: &[MacsecRxScStatsAttribute]) -> MacsecRxScStats {
     let mut stats = MacsecRxScStats::default();
     for attr in attrs {
         match attr {
-            MacsecRxscStatsAttribute::InOctetsValidated(v) => {
+            MacsecRxScStatsAttribute::InOctetsValidated(v) => {
                 stats.in_octets_validated = *v
             }
-            MacsecRxscStatsAttribute::InOctetsDecrypted(v) => {
+            MacsecRxScStatsAttribute::InOctetsDecrypted(v) => {
                 stats.in_octets_decrypted = *v
             }
-            MacsecRxscStatsAttribute::InPktsUnchecked(v) => {
+            MacsecRxScStatsAttribute::InPktsUnchecked(v) => {
                 stats.in_pkts_unchecked = *v
             }
-            MacsecRxscStatsAttribute::InPktsDelayed(v) => {
+            MacsecRxScStatsAttribute::InPktsDelayed(v) => {
                 stats.in_pkts_delayed = *v
             }
-            MacsecRxscStatsAttribute::InPktsOk(v) => stats.in_pkts_ok = *v,
-            MacsecRxscStatsAttribute::InPktsInvalid(v) => {
+            MacsecRxScStatsAttribute::InPktsOk(v) => stats.in_pkts_ok = *v,
+            MacsecRxScStatsAttribute::InPktsInvalid(v) => {
                 stats.in_pkts_invalid = *v
             }
-            MacsecRxscStatsAttribute::InPktsLate(v) => stats.in_pkts_late = *v,
-            MacsecRxscStatsAttribute::InPktsNotValid(v) => {
+            MacsecRxScStatsAttribute::InPktsLate(v) => stats.in_pkts_late = *v,
+            MacsecRxScStatsAttribute::InPktsNotValid(v) => {
                 stats.in_pkts_not_valid = *v
             }
-            MacsecRxscStatsAttribute::InPktsNotUsingSa(v) => {
+            MacsecRxScStatsAttribute::InPktsNotUsingSa(v) => {
                 stats.in_pkts_not_using_sa = *v
             }
-            MacsecRxscStatsAttribute::InPktsUnusedSa(v) => {
+            MacsecRxScStatsAttribute::InPktsUnusedSa(v) => {
                 stats.in_pkts_unused_sa = *v
             }
-            MacsecRxscStatsAttribute::Other(_) => (),
+            MacsecRxScStatsAttribute::Other(_) => (),
             _ => (),
         }
     }
@@ -1414,24 +1414,26 @@ fn parse_sa_stats(attrs: &[MacsecSaStatsAttribute]) -> MacsecSaStats {
     let mut stats = MacsecSaStats::default();
     for attr in attrs {
         match attr {
-            MacsecSaStatsAttribute::InPktsOk(v) => stats.in_pkts_ok = *v,
+            MacsecSaStatsAttribute::InPktsOk(v) => {
+                stats.in_pkts_ok = u64::from(*v)
+            }
             MacsecSaStatsAttribute::InPktsInvalid(v) => {
-                stats.in_pkts_invalid = *v
+                stats.in_pkts_invalid = u64::from(*v)
             }
             MacsecSaStatsAttribute::InPktsNotValid(v) => {
-                stats.in_pkts_not_valid = *v
+                stats.in_pkts_not_valid = u64::from(*v)
             }
             MacsecSaStatsAttribute::InPktsNotUsingSa(v) => {
-                stats.in_pkts_not_using_sa = *v
+                stats.in_pkts_not_using_sa = u64::from(*v)
             }
             MacsecSaStatsAttribute::InPktsUnusedSa(v) => {
-                stats.in_pkts_unused_sa = *v
+                stats.in_pkts_unused_sa = u64::from(*v)
             }
             MacsecSaStatsAttribute::OutPktsProtected(v) => {
-                stats.out_pkts_protected = *v
+                stats.out_pkts_protected = u64::from(*v)
             }
             MacsecSaStatsAttribute::OutPktsEncrypted(v) => {
-                stats.out_pkts_encrypted = *v
+                stats.out_pkts_encrypted = u64::from(*v)
             }
             MacsecSaStatsAttribute::Other(_) => (),
             _ => (),
@@ -1458,22 +1460,22 @@ mod tests {
         };
 
         assert_eq!(
-            config.build(MacsecCmd::AddTxsa).unwrap(),
-            MacsecMessage {
-                cmd: MacsecCmd::AddTxsa,
-                attributes: vec![
-                    MacsecAttribute::Ifindex(3),
+            config.build(MacsecCmd::AddTxSa).unwrap(),
+            MacsecMessage::from_parts(
+                MacsecCmd::AddTxSa,
+                vec![
+                    MacsecAttribute::IfIndex(3),
                     MacsecAttribute::SaConfig(vec![
                         MacsecSaAttribute::An(0),
                         MacsecSaAttribute::Pn32(1),
-                        MacsecSaAttribute::KeyId(vec![
+                        MacsecSaAttribute::KeyId(PacketMacsecKeyId::new([
                             1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-                        ]),
+                        ])),
                         MacsecSaAttribute::Key(vec![0x81; 16]),
-                        MacsecSaAttribute::Active(1),
+                        MacsecSaAttribute::Active(true),
                     ]),
                 ],
-            }
+            )
         );
     }
 
@@ -1491,24 +1493,26 @@ mod tests {
         };
 
         assert_eq!(
-            config.build(MacsecCmd::AddTxsa).unwrap(),
-            MacsecMessage {
-                cmd: MacsecCmd::AddTxsa,
-                attributes: vec![
-                    MacsecAttribute::Ifindex(3),
+            config.build(MacsecCmd::AddTxSa).unwrap(),
+            MacsecMessage::from_parts(
+                MacsecCmd::AddTxSa,
+                vec![
+                    MacsecAttribute::IfIndex(3),
                     MacsecAttribute::SaConfig(vec![
                         MacsecSaAttribute::An(0),
                         MacsecSaAttribute::Pn64(0x1_0000_0001),
-                        MacsecSaAttribute::Salt(vec![0x83; MACSEC_SALT_LEN]),
+                        MacsecSaAttribute::Salt(MacsecSalt::new(
+                            [0x83; MACSEC_SALT_LEN]
+                        )),
                         MacsecSaAttribute::Ssci(123),
-                        MacsecSaAttribute::KeyId(vec![
+                        MacsecSaAttribute::KeyId(PacketMacsecKeyId::new([
                             1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-                        ]),
+                        ])),
                         MacsecSaAttribute::Key(vec![0x81; 16]),
-                        MacsecSaAttribute::Active(1),
+                        MacsecSaAttribute::Active(true),
                     ]),
                 ],
-            }
+            )
         );
     }
 
@@ -1521,14 +1525,14 @@ mod tests {
         };
 
         assert_eq!(
-            config.build(MacsecCmd::DelTxsa).unwrap(),
-            MacsecMessage {
-                cmd: MacsecCmd::DelTxsa,
-                attributes: vec![
-                    MacsecAttribute::Ifindex(3),
+            config.build(MacsecCmd::DeleteTxSa).unwrap(),
+            MacsecMessage::from_parts(
+                MacsecCmd::DeleteTxSa,
+                vec![
+                    MacsecAttribute::IfIndex(3),
                     MacsecAttribute::SaConfig(vec![MacsecSaAttribute::An(2)]),
                 ],
-            }
+            )
         );
     }
 
@@ -1538,7 +1542,7 @@ mod tests {
             key: Some(vec![0x81; 16]),
             ..MacsecTxSa::new(3, 0)
         };
-        assert!(config.build(MacsecCmd::UpdTxsa).is_err());
+        assert!(config.build(MacsecCmd::UpdateTxSa).is_err());
     }
 
     #[test]
@@ -1549,17 +1553,17 @@ mod tests {
         };
 
         assert_eq!(
-            config.build(MacsecCmd::AddRxsc).unwrap(),
-            MacsecMessage {
-                cmd: MacsecCmd::AddRxsc,
-                attributes: vec![
-                    MacsecAttribute::Ifindex(3),
-                    MacsecAttribute::RxscConfig(vec![
-                        MacsecRxscAttribute::Sci(0x0ed1490827840009),
-                        MacsecRxscAttribute::Active(0),
+            config.build(MacsecCmd::AddRxSc).unwrap(),
+            MacsecMessage::from_parts(
+                MacsecCmd::AddRxSc,
+                vec![
+                    MacsecAttribute::IfIndex(3),
+                    MacsecAttribute::RxScConfig(vec![
+                        MacsecRxScAttribute::Sci(0x0ed1490827840009),
+                        MacsecRxScAttribute::Active(false),
                     ]),
                 ],
-            }
+            )
         );
     }
 
@@ -1574,23 +1578,25 @@ mod tests {
         };
 
         assert_eq!(
-            config.build(MacsecCmd::AddRxsa).unwrap(),
-            MacsecMessage {
-                cmd: MacsecCmd::AddRxsa,
-                attributes: vec![
-                    MacsecAttribute::Ifindex(3),
-                    MacsecAttribute::RxscConfig(vec![
-                        MacsecRxscAttribute::Sci(0x0ed1490827840009)
+            config.build(MacsecCmd::AddRxSa).unwrap(),
+            MacsecMessage::from_parts(
+                MacsecCmd::AddRxSa,
+                vec![
+                    MacsecAttribute::IfIndex(3),
+                    MacsecAttribute::RxScConfig(vec![
+                        MacsecRxScAttribute::Sci(0x0ed1490827840009)
                     ]),
                     MacsecAttribute::SaConfig(vec![
                         MacsecSaAttribute::An(0),
                         MacsecSaAttribute::Pn32(2),
-                        MacsecSaAttribute::KeyId(vec![0; 16]),
+                        MacsecSaAttribute::KeyId(PacketMacsecKeyId::new(
+                            [0; 16]
+                        )),
                         MacsecSaAttribute::Key(vec![0x82; 16]),
-                        MacsecSaAttribute::Active(1),
+                        MacsecSaAttribute::Active(true),
                     ]),
                 ],
-            }
+            )
         );
     }
 
@@ -1599,15 +1605,15 @@ mod tests {
         let config = MacsecOffload::new(3, MacSecOffload::Phy);
         assert_eq!(
             config.build(),
-            MacsecMessage {
-                cmd: MacsecCmd::UpdOffload,
-                attributes: vec![
-                    MacsecAttribute::Ifindex(3),
+            MacsecMessage::from_parts(
+                MacsecCmd::UpdateOffload,
+                vec![
+                    MacsecAttribute::IfIndex(3),
                     MacsecAttribute::Offload(vec![
                         MacsecOffloadAttribute::Type(MacSecOffload::Phy)
                     ]),
                 ],
-            }
+            )
         );
     }
 
@@ -1627,17 +1633,17 @@ mod tests {
 
         let messages = desired.to_messages(&current).unwrap();
         assert_eq!(messages.len(), 1);
-        assert_eq!(messages[0].cmd, MacsecCmd::AddTxsa);
+        assert_eq!(messages[0].cmd, MacsecCmd::AddTxSa);
         assert_eq!(
             messages[0].attributes,
             vec![
-                MacsecAttribute::Ifindex(3),
+                MacsecAttribute::IfIndex(3),
                 MacsecAttribute::SaConfig(vec![
                     MacsecSaAttribute::An(0),
                     MacsecSaAttribute::Pn32(1),
-                    MacsecSaAttribute::KeyId(vec![1; 16]),
+                    MacsecSaAttribute::KeyId(PacketMacsecKeyId::new([1; 16])),
                     MacsecSaAttribute::Key(vec![0x81; 16]),
-                    MacsecSaAttribute::Active(1),
+                    MacsecSaAttribute::Active(true),
                 ]),
             ]
         );
@@ -1664,7 +1670,7 @@ mod tests {
 
         let messages = desired.to_messages(&current).unwrap();
         assert_eq!(messages.len(), 1);
-        assert_eq!(messages[0].cmd, MacsecCmd::AddTxsa);
+        assert_eq!(messages[0].cmd, MacsecCmd::AddTxSa);
         assert!(matches!(
             messages[0].attributes[1],
             MacsecAttribute::SaConfig(ref attrs)
@@ -1694,9 +1700,9 @@ mod tests {
 
         let messages = desired.to_messages(&current).unwrap();
         assert_eq!(messages.len(), 3);
-        assert_eq!(messages[0].cmd, MacsecCmd::UpdTxsa);
-        assert_eq!(messages[1].cmd, MacsecCmd::DelTxsa);
-        assert_eq!(messages[2].cmd, MacsecCmd::DelRxsc);
+        assert_eq!(messages[0].cmd, MacsecCmd::UpdateTxSa);
+        assert_eq!(messages[1].cmd, MacsecCmd::DeleteTxSa);
+        assert_eq!(messages[2].cmd, MacsecCmd::DeleteRxSc);
     }
 
     #[test]
@@ -1738,8 +1744,8 @@ mod tests {
 
         let messages = desired.to_messages(&current).unwrap();
         assert_eq!(messages.len(), 2);
-        assert_eq!(messages[0].cmd, MacsecCmd::UpdTxsa);
-        assert_eq!(messages[1].cmd, MacsecCmd::DelTxsa);
+        assert_eq!(messages[0].cmd, MacsecCmd::UpdateTxSa);
+        assert_eq!(messages[1].cmd, MacsecCmd::DeleteTxSa);
     }
 
     #[test]
@@ -1782,8 +1788,8 @@ mod tests {
 
         let messages = desired.to_messages(&current).unwrap();
         assert_eq!(messages.len(), 2);
-        assert_eq!(messages[0].cmd, MacsecCmd::UpdRxsa);
-        assert_eq!(messages[1].cmd, MacsecCmd::DelRxsa);
+        assert_eq!(messages[0].cmd, MacsecCmd::UpdateRxSa);
+        assert_eq!(messages[1].cmd, MacsecCmd::DeleteRxSa);
     }
 
     #[test]
@@ -1809,7 +1815,7 @@ mod tests {
 
         let messages = desired.to_messages(&current).unwrap();
         assert_eq!(messages.len(), 1);
-        assert_eq!(messages[0].cmd, MacsecCmd::AddRxsa);
+        assert_eq!(messages[0].cmd, MacsecCmd::AddRxSa);
     }
 
     // nlmon capture on the `dev` VM of the kernel reply to
@@ -1926,9 +1932,9 @@ mod tests {
 
         let messages = config.to_messages(&current).unwrap();
         assert_eq!(messages.len(), 3);
-        assert_eq!(messages[0].cmd, MacsecCmd::UpdTxsa);
-        assert_eq!(messages[1].cmd, MacsecCmd::DelTxsa);
-        assert_eq!(messages[2].cmd, MacsecCmd::AddTxsa);
+        assert_eq!(messages[0].cmd, MacsecCmd::UpdateTxSa);
+        assert_eq!(messages[1].cmd, MacsecCmd::DeleteTxSa);
+        assert_eq!(messages[2].cmd, MacsecCmd::AddTxSa);
     }
 
     #[test]
@@ -1984,7 +1990,7 @@ mod tests {
 
         let messages = config.to_messages(&current).unwrap();
         assert_eq!(messages.len(), 3);
-        assert_eq!(messages[2].cmd, MacsecCmd::AddTxsa);
+        assert_eq!(messages[2].cmd, MacsecCmd::AddTxSa);
     }
 
     #[test]
@@ -2015,9 +2021,9 @@ mod tests {
 
         let messages = config.to_messages(&current).unwrap();
         assert_eq!(messages.len(), 3);
-        assert_eq!(messages[0].cmd, MacsecCmd::UpdRxsa);
-        assert_eq!(messages[1].cmd, MacsecCmd::DelRxsa);
-        assert_eq!(messages[2].cmd, MacsecCmd::AddRxsa);
+        assert_eq!(messages[0].cmd, MacsecCmd::UpdateRxSa);
+        assert_eq!(messages[1].cmd, MacsecCmd::DeleteRxSa);
+        assert_eq!(messages[2].cmd, MacsecCmd::AddRxSa);
     }
 
     #[test]
@@ -2112,10 +2118,10 @@ mod tests {
 
     #[test]
     fn parse_macsec_state() {
-        let message = MacsecMessage {
-            cmd: MacsecCmd::GetTxsc,
-            attributes: vec![
-                MacsecAttribute::Ifindex(3),
+        let message = MacsecMessage::from_parts(
+            MacsecCmd::GetTxSc,
+            vec![
+                MacsecAttribute::IfIndex(3),
                 MacsecAttribute::Secy(vec![
                     MacsecSecyAttribute::Sci(0x0ed1490827840001),
                     MacsecSecyAttribute::EncodingSa(0),
@@ -2123,48 +2129,52 @@ mod tests {
                         MacSecCipherId::GcmAesXpn128,
                     ),
                     MacsecSecyAttribute::IcvLen(16),
-                    MacsecSecyAttribute::Protect(1),
-                    MacsecSecyAttribute::Replay(1),
-                    MacsecSecyAttribute::Oper(1),
+                    MacsecSecyAttribute::Protect(true),
+                    MacsecSecyAttribute::ReplayProtect(true),
+                    MacsecSecyAttribute::Oper(true),
                     MacsecSecyAttribute::Validate(MacSecValidate::Strict),
-                    MacsecSecyAttribute::Encrypt(1),
-                    MacsecSecyAttribute::IncSci(1),
-                    MacsecSecyAttribute::Es(0),
-                    MacsecSecyAttribute::Scb(0),
+                    MacsecSecyAttribute::Encrypt(true),
+                    MacsecSecyAttribute::IncSci(true),
+                    MacsecSecyAttribute::Es(false),
+                    MacsecSecyAttribute::Scb(false),
                     MacsecSecyAttribute::Window(100),
                 ]),
                 MacsecAttribute::Offload(vec![MacsecOffloadAttribute::Type(
                     MacSecOffload::Off,
                 )]),
-                MacsecAttribute::TxsaList(vec![MacsecSaList {
-                    kind: 1,
-                    attributes: vec![
+                MacsecAttribute::TxSaList(vec![MacsecSaEntry::new(
+                    1,
+                    vec![
                         MacsecSaAttribute::An(0),
                         MacsecSaAttribute::Pn64(5),
                         MacsecSaAttribute::Ssci(7),
-                        MacsecSaAttribute::KeyId(vec![1; 16]),
-                        MacsecSaAttribute::Active(1),
+                        MacsecSaAttribute::KeyId(PacketMacsecKeyId::new(
+                            [1; 16],
+                        )),
+                        MacsecSaAttribute::Active(true),
                     ],
-                }]),
-                MacsecAttribute::RxscList(vec![MacsecRxscList {
-                    kind: 1,
-                    attributes: vec![
-                        MacsecRxscAttribute::Active(1),
-                        MacsecRxscAttribute::Sci(0x0ed1490827840009),
-                        MacsecRxscAttribute::SaList(vec![MacsecSaList {
-                            kind: 1,
-                            attributes: vec![
+                )]),
+                MacsecAttribute::RxScList(vec![MacsecRxScEntry::new(
+                    1,
+                    vec![
+                        MacsecRxScAttribute::Active(true),
+                        MacsecRxScAttribute::Sci(0x0ed1490827840009),
+                        MacsecRxScAttribute::SaList(vec![MacsecSaEntry::new(
+                            1,
+                            vec![
                                 MacsecSaAttribute::An(0),
                                 MacsecSaAttribute::Pn64(8),
                                 MacsecSaAttribute::Ssci(9),
-                                MacsecSaAttribute::KeyId(vec![2; 16]),
-                                MacsecSaAttribute::Active(1),
+                                MacsecSaAttribute::KeyId(
+                                    PacketMacsecKeyId::new([2; 16]),
+                                ),
+                                MacsecSaAttribute::Active(true),
                             ],
-                        }]),
+                        )]),
                     ],
-                }]),
+                )]),
             ],
-        };
+        );
 
         let state = MacsecState::try_from(message).unwrap();
         assert_eq!(state.ifindex, 3);
@@ -2185,7 +2195,7 @@ mod tests {
 
     #[test]
     fn reject_invalid_input() {
-        assert!(MacsecTxSa::new(3, 4).build(MacsecCmd::AddTxsa).is_err());
+        assert!(MacsecTxSa::new(3, 4).build(MacsecCmd::AddTxSa).is_err());
         assert!(
             MacsecTxSa {
                 pn: Some(0),
@@ -2193,7 +2203,7 @@ mod tests {
                 key_id: Some(vec![1]),
                 ..MacsecTxSa::new(3, 0)
             }
-            .build(MacsecCmd::AddTxsa)
+            .build(MacsecCmd::AddTxSa)
             .is_err()
         );
         assert!(
@@ -2204,7 +2214,7 @@ mod tests {
                 salt: Some([0; 12]),
                 ..MacsecTxSa::new(3, 0)
             }
-            .build(MacsecCmd::AddTxsa)
+            .build(MacsecCmd::AddTxSa)
             .is_err()
         );
     }
