@@ -11,7 +11,7 @@ use netlink_packet_core::{
 use netlink_packet_generic::GenlMessage;
 use netlink_packet_macsec::{MacsecCmd, MacsecMessage};
 
-use crate::{ErrorKind, MacsecConfig, MacsecError};
+use crate::{ErrorKind, MacsecConfig, MacsecError, MacsecState};
 
 #[derive(Clone, Debug)]
 pub struct MacsecHandle {
@@ -24,19 +24,28 @@ impl MacsecHandle {
     }
 
     /// Dump all MACsec SecYs of the current network namespace.
-    ///
-    /// The list fields of each returned [MacsecConfig] are `Some`, including
-    /// empty lists when the SecY has no TX SAs or RX SCs.
-    pub async fn get_all(&mut self) -> Result<Vec<MacsecConfig>, MacsecError> {
+    pub async fn get_all(&mut self) -> Result<Vec<MacsecState>, MacsecError> {
         let message = MacsecMessage::new(MacsecCmd::GetTxsc);
         let mut stream =
             self.request(NLM_F_REQUEST | NLM_F_DUMP, message).await?;
 
         let mut secys = Vec::new();
         while let Some(reply) = stream.next().await {
-            secys.push(MacsecConfig::try_from(reply?)?);
+            secys.push(MacsecState::try_from(reply?)?);
         }
         Ok(secys)
+    }
+
+    /// Dump the MACsec SecY with `ifindex`, if present.
+    pub async fn get(
+        &mut self,
+        ifindex: u32,
+    ) -> Result<Option<MacsecState>, MacsecError> {
+        Ok(self
+            .get_all()
+            .await?
+            .into_iter()
+            .find(|current| current.ifindex == ifindex))
     }
 
     /// Apply a desired MACsec configuration.
@@ -59,18 +68,20 @@ impl MacsecHandle {
     /// update existing SAs.
     ///
     /// Applying a configuration for an ifindex which does not exist, or
-    /// which is not a MACsec SecY, does nothing and succeeds.
+    /// which is not a MACsec SecY, returns [ErrorKind::NotFound].
     pub async fn apply(
         &mut self,
         config: &MacsecConfig,
     ) -> Result<(), MacsecError> {
-        let Some(current) = self
-            .get_all()
-            .await?
-            .into_iter()
-            .find(|current| current.ifindex == config.ifindex)
-        else {
-            return Ok(());
+        let Some(current) = self.get(config.ifindex).await? else {
+            return Err(MacsecError::new(
+                ErrorKind::NotFound,
+                format!(
+                    "MACsec SecY with ifindex {} does not exist",
+                    config.ifindex
+                ),
+                None,
+            ));
         };
 
         let messages = config.to_messages(&current)?;

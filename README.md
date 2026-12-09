@@ -9,8 +9,8 @@ the `macsec` generic netlink family, as the `ip macsec` command of
 does. The MACsec netdevice itself is created through rtnetlink, for example
 with the `rtnetlink` crate.
 
-`MacsecHandle::get_all` returns a parsed `MacsecConfig` for each MACsec
-SecY. Filter the vector by `MacsecConfig::ifindex` when needed.
+`MacsecHandle::get_all` returns a parsed `MacsecState` for each MACsec
+SecY. Filter the vector by `MacsecState::ifindex` when needed.
 
 A complete desired state is applied with a single `MacsecHandle::apply`
 call:
