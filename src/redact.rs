@@ -5,7 +5,8 @@
 use netlink_packet_core::{NetlinkMessage, NetlinkPayload};
 use netlink_packet_generic::GenlMessage;
 use netlink_packet_macsec::{
-    MacsecAttribute, MacsecMessage, MacsecRxscAttribute, MacsecSaAttribute,
+    MacsecAttribute, MacsecMessage, MacsecRxScAttribute, MacsecSaAttribute,
+    MacsecSalt,
 };
 
 /// Replace key material in `msg` with zeros.
@@ -29,15 +30,15 @@ fn redact_attributes(attributes: &mut [MacsecAttribute]) {
             MacsecAttribute::SaConfig(sa_attributes) => {
                 redact_sa_attributes(sa_attributes)
             }
-            MacsecAttribute::TxsaList(list) => {
+            MacsecAttribute::TxSaList(list) => {
                 for sa in list {
                     redact_sa_attributes(&mut sa.attributes);
                 }
             }
-            MacsecAttribute::RxscList(list) => {
+            MacsecAttribute::RxScList(list) => {
                 for rxsc in list {
                     for attribute in &mut rxsc.attributes {
-                        if let MacsecRxscAttribute::SaList(sa_list) = attribute
+                        if let MacsecRxScAttribute::SaList(sa_list) = attribute
                         {
                             for sa in sa_list {
                                 redact_sa_attributes(&mut sa.attributes);
@@ -55,7 +56,7 @@ fn redact_sa_attributes(attributes: &mut [MacsecSaAttribute]) {
     for attribute in attributes {
         match attribute {
             MacsecSaAttribute::Key(key) => key.fill(0),
-            MacsecSaAttribute::Salt(salt) => salt.fill(0),
+            MacsecSaAttribute::Salt(salt) => *salt = MacsecSalt::default(),
             _ => (),
         }
     }
@@ -69,22 +70,25 @@ mod tests {
     use netlink_packet_generic::GenlMessage;
     use netlink_packet_macsec::{
         MacsecAttribute, MacsecCmd, MacsecMessage, MacsecSaAttribute,
+        MacsecSalt,
     };
 
     use super::*;
 
     fn request() -> NetlinkMessage<GenlMessage<MacsecMessage>> {
-        NetlinkMessage::from(GenlMessage::from_payload(MacsecMessage {
-            cmd: MacsecCmd::AddTxsa,
-            attributes: vec![
-                MacsecAttribute::Ifindex(3),
-                MacsecAttribute::SaConfig(vec![
-                    MacsecSaAttribute::An(0),
-                    MacsecSaAttribute::Key(vec![0x10; 16]),
-                    MacsecSaAttribute::Salt(vec![0x83; 12]),
-                ]),
-            ],
-        }))
+        NetlinkMessage::from(GenlMessage::from_payload(
+            MacsecMessage::from_parts(
+                MacsecCmd::AddTxSa,
+                vec![
+                    MacsecAttribute::IfIndex(3),
+                    MacsecAttribute::SaConfig(vec![
+                        MacsecSaAttribute::An(0),
+                        MacsecSaAttribute::Key(vec![0x10; 16]),
+                        MacsecSaAttribute::Salt(MacsecSalt::new([0x83; 12])),
+                    ]),
+                ],
+            ),
+        ))
     }
 
     #[test]
@@ -104,7 +108,10 @@ mod tests {
             matches!(attribute, MacsecSaAttribute::Key(key) if key == &vec![0u8; 16])
         }));
         assert!(attributes.iter().any(|attribute| {
-            matches!(attribute, MacsecSaAttribute::Salt(salt) if salt == &vec![0u8; 12])
+            matches!(
+                attribute,
+                MacsecSaAttribute::Salt(salt) if salt.as_bytes() == &[0u8; 12]
+            )
         }));
     }
 

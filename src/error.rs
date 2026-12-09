@@ -190,7 +190,10 @@ mod tests {
             matches!(attribute, MacsecSaAttribute::Key(key) if key == &vec![0u8; 16])
         }));
         assert!(attributes.iter().any(|attribute| {
-            matches!(attribute, MacsecSaAttribute::Salt(salt) if salt == &vec![0u8; 12])
+            matches!(
+                attribute,
+                MacsecSaAttribute::Salt(salt) if salt.as_bytes() == &[0u8; 12]
+            )
         }));
     }
 

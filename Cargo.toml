@@ -46,7 +46,7 @@ genetlink = { default-features = false, version = "1.0.0-rc2" }
 log = "0.4.26"
 netlink-packet-core = { version = "1.0.0-rc2" }
 netlink-packet-generic = "1.0.0-rc2"
-netlink-packet-macsec = { git = "https://github.com/rust-netlink/netlink-packet-macsec", branch = "main" }
+netlink-packet-macsec = "1.0.0-rc1"
 netlink-proto = { default-features = false, version = "1.0.0-rc2" }
 netlink-sys = { version = "1.0.0-rc2" }
 tokio = { version = "1.44.0", features = ["rt"], optional = true }

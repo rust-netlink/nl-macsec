@@ -59,10 +59,10 @@ pub use netlink_packet_generic::GenlMessage;
 #[doc(no_inline)]
 pub use netlink_packet_macsec::{
     MacSecCipherId, MacSecOffload, MacSecValidate, MacsecAttribute, MacsecCmd,
-    MacsecMessage, MacsecOffloadAttribute, MacsecRxscAttribute, MacsecRxscList,
-    MacsecRxscStatsAttribute, MacsecSaAttribute, MacsecSaList,
-    MacsecSaStatsAttribute, MacsecSecyAttribute, MacsecSecyStatsAttribute,
-    MacsecTxscStatsAttribute,
+    MacsecMessage, MacsecOffloadAttribute, MacsecRxScAttribute,
+    MacsecRxScEntry, MacsecRxScStatsAttribute, MacsecSaAttribute,
+    MacsecSaEntry, MacsecSaStatsAttribute, MacsecSecyAttribute,
+    MacsecSecyStatsAttribute, MacsecTxScStatsAttribute,
 };
 #[doc(no_inline)]
 pub use netlink_proto::Connection;
