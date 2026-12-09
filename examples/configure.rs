@@ -3,14 +3,15 @@
 use std::error::Error;
 
 use nl_macsec::{
-    MacsecConfig, MacsecRxScConfig, MacsecSaConfig, new_connection,
+    MacsecConfig, MacsecKey, MacsecKeyId, MacsecRxScConfig, MacsecSaConfig,
+    new_connection,
 };
 
 fn sa(an: u8, key: u8) -> MacsecSaConfig {
     let mut sa = MacsecSaConfig::new(an);
     sa.pn = Some(1);
-    sa.key = Some(vec![key; 16]);
-    sa.key_id = vec![key];
+    sa.key = Some(MacsecKey::new(vec![key; 16]));
+    sa.key_id = Some(MacsecKeyId::new([key; 16]));
     sa.active = Some(true);
     sa
 }

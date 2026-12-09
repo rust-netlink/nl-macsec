@@ -72,7 +72,73 @@ impl MacsecError {
         Self {
             kind,
             msg,
-            netlink_msg,
+            netlink_msg: netlink_msg.map(|mut netlink_msg| {
+                crate::redact::redact_message(&mut netlink_msg);
+                netlink_msg
+            }),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use netlink_packet_core::{NetlinkMessage, ParseableParametrized};
+    use netlink_packet_generic::{GenlHeader, GenlMessage};
+    use netlink_packet_macsec::{
+        MacsecAttribute, MacsecMessage, MacsecSaAttribute,
+    };
+
+    use super::*;
+
+    // nlmon capture on the `dev` VM of the request emitted by:
+    // `ip macsec add macsec0 tx sa 0 xpn 1 salt ... ssci 7 on key ...`
+    // The generic netlink header is kept at the start of the bytes.
+    const NLMON_ADD_TXSA: &[u8] = &[
+        0x04, 0x01, 0x00, 0x00, 0x08, 0x00, 0x01, 0x00, 0x09, 0x00, 0x00, 0x00,
+        0x60, 0x00, 0x03, 0x00, 0x05, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x0c, 0x00, 0x03, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x10, 0x00, 0x09, 0x00, 0x83, 0x83, 0x83, 0x83, 0x83, 0x83, 0x83, 0x83,
+        0x83, 0x83, 0x83, 0x83, 0x08, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x07,
+        0x14, 0x00, 0x05, 0x00, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01,
+        0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x14, 0x00, 0x04, 0x00,
+        0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x10,
+        0x10, 0x10, 0x10, 0x10, 0x05, 0x00, 0x02, 0x00, 0x01, 0x00, 0x00, 0x00,
+    ];
+
+    #[test]
+    fn nlmon_request_key_is_redacted_from_errors() {
+        let header = GenlHeader::parse(NLMON_ADD_TXSA).unwrap();
+        let message =
+            MacsecMessage::parse_with_param(&NLMON_ADD_TXSA[4..], header)
+                .unwrap();
+        let nl_msg = NetlinkMessage::from(GenlMessage::from_payload(message));
+        let error = MacsecError::new(
+            ErrorKind::KernelError,
+            "permission denied".to_string(),
+            Some(nl_msg),
+        );
+
+        let report = format!("{error:?}");
+        assert!(!report.contains(&format!("{:?}", vec![0x10u8; 16])));
+        assert!(!format!("{error}").contains("10101010"));
+
+        let stored =
+            error.netlink_msg.as_ref().expect("request was not stored");
+        let netlink_packet_core::NetlinkPayload::InnerMessage(genl_msg) =
+            &stored.payload
+        else {
+            panic!("unexpected payload");
+        };
+        let MacsecAttribute::SaConfig(attributes) =
+            &genl_msg.payload.attributes[1]
+        else {
+            panic!("unexpected attribute");
+        };
+        assert!(attributes.iter().any(|attribute| {
+            matches!(attribute, MacsecSaAttribute::Key(key) if key == &vec![0u8; 16])
+        }));
+        assert!(attributes.iter().any(|attribute| {
+            matches!(attribute, MacsecSaAttribute::Salt(salt) if salt == &vec![0u8; 12])
+        }));
     }
 }
