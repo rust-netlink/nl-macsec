@@ -23,8 +23,18 @@ impl MacsecHandle {
         Self { handle }
     }
 
+    /// Clear the cached generic-netlink family ID.
+    pub async fn clear_family_cache(&self) {
+        self.handle.clear_family_cache().await;
+    }
+
+    /// Invalidate the cached generic-netlink family ID for `family_name`.
+    pub async fn invalidate_family_cache(&self, family_name: &str) -> bool {
+        self.handle.invalidate_family_cache(family_name).await
+    }
+
     /// Dump all MACsec SecYs of the current network namespace.
-    pub async fn get_all(&mut self) -> Result<Vec<MacsecState>, MacsecError> {
+    pub async fn get_all(&self) -> Result<Vec<MacsecState>, MacsecError> {
         let message = MacsecMessage::new(MacsecCmd::GetTxsc);
         let mut stream =
             self.request(NLM_F_REQUEST | NLM_F_DUMP, message).await?;
@@ -38,7 +48,7 @@ impl MacsecHandle {
 
     /// Dump the MACsec SecY with `ifindex`, if present.
     pub async fn get(
-        &mut self,
+        &self,
         ifindex: u32,
     ) -> Result<Option<MacsecState>, MacsecError> {
         Ok(self
@@ -70,7 +80,7 @@ impl MacsecHandle {
     /// Applying a configuration for an ifindex which does not exist, or
     /// which is not a MACsec SecY, returns [ErrorKind::NotFound].
     pub async fn apply(
-        &mut self,
+        &self,
         config: &MacsecConfig,
     ) -> Result<(), MacsecError> {
         let Some(current) = self.get(config.ifindex).await? else {
@@ -92,7 +102,7 @@ impl MacsecHandle {
     }
 
     async fn request(
-        &mut self,
+        &self,
         nl_header_flags: u16,
         message: MacsecMessage,
     ) -> Result<
@@ -114,7 +124,7 @@ impl MacsecHandle {
     }
 
     async fn do_request(
-        &mut self,
+        &self,
         message: MacsecMessage,
     ) -> Result<(), MacsecError> {
         // A successful request is acknowledged with an `NLMSG_ERROR`

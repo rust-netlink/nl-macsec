@@ -38,7 +38,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         }
     };
 
-    let (conn, mut handle, _) = new_connection()?;
+    let (conn, handle, _) = new_connection()?;
     tokio::spawn(conn);
 
     let mut config = MacsecConfig::new(ifindex);
