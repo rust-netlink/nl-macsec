@@ -391,25 +391,23 @@ fn invalid_input(msg: &str) -> MacsecError {
     MacsecError::new(ErrorKind::InvalidInput, msg.to_string(), None)
 }
 
-/// A complete MACsec SecY configuration, as returned by
-/// [crate::MacsecHandle::get_all].
+/// A desired MACsec configuration.
 ///
-/// The SecY fields except [MacsecSecyConfig::offload] are configured through
-/// rtnetlink when the MACsec netdevice is created and cannot be changed by
-/// the `macsec` generic netlink family. [crate::MacsecHandle::apply] manages
-/// the secure associations, receive secure channels and offload mode.
+/// The MACsec netdevice itself and its read-only SecY properties are
+/// configured through rtnetlink. This type only expresses the writable
+/// state managed by the `macsec` generic netlink family.
 ///
-/// For [crate::MacsecHandle::apply], the list fields [MacsecConfig::tx_sa],
-/// [MacsecConfig::rx_sc] and [MacsecRxScConfig::sa_list] are complete desired
-/// sets when they are `Some`, and are left untouched when they are `None`.
+/// The list fields [MacsecConfig::tx_sa], [MacsecConfig::rx_sc] and
+/// [MacsecRxScConfig::sa_list] are complete desired sets when they are
+/// `Some`, and are left untouched when they are `None`.
 /// `Some(Vec::new())` therefore removes all entries of that list.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct MacsecConfig {
     /// The ifindex of the MACsec netdevice.
     pub ifindex: u32,
-    /// The SecY properties.
-    pub secy: MacsecSecyConfig,
+    /// The offload mode. `None` leaves the current mode unchanged.
+    pub offload: Option<MacSecOffload>,
     /// The TX SAs of the transmit secure channel.
     ///
     /// `None` leaves the current TX SAs untouched. `Some(list)` describes
@@ -424,10 +422,6 @@ pub struct MacsecConfig {
     /// listed SCs are added or updated, and `Some(Vec::new())` deletes all
     /// RX SCs.
     pub rx_sc: Option<Vec<MacsecRxScConfig>>,
-    /// SecY statistics.
-    pub secy_stats: MacsecSecyStats,
-    /// Transmit secure channel statistics.
-    pub tx_sc_stats: MacsecTxScStats,
 }
 
 impl MacsecConfig {
@@ -441,13 +435,30 @@ impl MacsecConfig {
             ..Default::default()
         }
     }
+}
 
+/// A MACsec SecY state reported by the kernel.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub struct MacsecState {
+    /// The ifindex of the MACsec netdevice.
+    pub ifindex: u32,
+    /// The SecY properties.
+    pub secy: MacsecSecyState,
+    /// The TX SAs of the transmit secure channel.
+    pub tx_sa: Vec<MacsecSaState>,
+    /// The receive secure channels and their associations.
+    pub rx_sc: Vec<MacsecRxScState>,
+    /// SecY statistics.
+    pub secy_stats: MacsecSecyStats,
+    /// Transmit secure channel statistics.
+    pub tx_sc_stats: MacsecTxScStats,
+}
+
+impl MacsecState {
     /// Whether the SecY uses an XPN cipher suite.
     pub fn is_xpn(&self) -> bool {
-        matches!(
-            self.secy.cipher_suite,
-            MacSecCipherId::GcmAesXpn128 | MacSecCipherId::GcmAesXpn256
-        )
+        self.secy.is_xpn()
     }
 }
 
@@ -455,7 +466,7 @@ impl MacsecConfig {
 /// family.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
-pub struct MacsecSecyConfig {
+pub struct MacsecSecyState {
     /// The transmit secure channel identifier.
     pub sci: u64,
     /// The transmit association currently selected for encoding.
@@ -482,12 +493,21 @@ pub struct MacsecSecyConfig {
     pub scb: bool,
     /// Whether the SecY is operational.
     pub operational: bool,
-    /// The offload mode. `None` leaves the current mode unchanged when
-    /// applying a configuration.
+    /// The offload mode.
     pub offload: Option<MacSecOffload>,
 }
 
-impl Default for MacsecSecyConfig {
+impl MacsecSecyState {
+    /// Whether the SecY uses an XPN cipher suite.
+    pub fn is_xpn(&self) -> bool {
+        matches!(
+            self.cipher_suite,
+            MacSecCipherId::GcmAesXpn128 | MacSecCipherId::GcmAesXpn256
+        )
+    }
+}
+
+impl Default for MacsecSecyState {
     fn default() -> Self {
         Self {
             sci: 0,
@@ -508,13 +528,13 @@ impl Default for MacsecSecyConfig {
     }
 }
 
-/// A transmit or receive secure association.
+/// A desired transmit or receive secure association.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct MacsecSaConfig {
     /// The association number, 0..3.
     pub an: u8,
-    /// The packet number. The kernel reports the next PN of the SA.
+    /// The desired packet number.
     pub pn: Option<u64>,
     /// The XPN short secure channel identifier.
     pub ssci: Option<u32>,
@@ -530,8 +550,6 @@ pub struct MacsecSaConfig {
     /// The XPN salt. The kernel never reports the salt, this is only used
     /// when applying a configuration which creates a new XPN SA.
     pub salt: Option<[u8; MACSEC_SALT_LEN]>,
-    /// Per-SA statistics.
-    pub stats: MacsecSaStats,
 }
 
 impl MacsecSaConfig {
@@ -544,7 +562,7 @@ impl MacsecSaConfig {
     }
 }
 
-/// A receive secure channel.
+/// A desired receive secure channel.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct MacsecRxScConfig {
@@ -559,8 +577,6 @@ pub struct MacsecRxScConfig {
     /// SAs are added or updated, and `Some(Vec::new())` deletes all SAs
     /// while keeping the secure channel.
     pub sa_list: Option<Vec<MacsecSaConfig>>,
-    /// Per-RX-SC statistics.
-    pub stats: MacsecRxScStats,
 }
 
 impl MacsecRxScConfig {
@@ -571,6 +587,38 @@ impl MacsecRxScConfig {
             ..Default::default()
         }
     }
+}
+
+/// A transmit or receive secure association reported by the kernel.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub struct MacsecSaState {
+    /// The association number, 0..3.
+    pub an: u8,
+    /// The next packet number.
+    pub pn: Option<u64>,
+    /// The XPN short secure channel identifier.
+    pub ssci: Option<u32>,
+    /// Whether the association is active.
+    pub active: Option<bool>,
+    /// The key identifier.
+    pub key_id: MacsecKeyId,
+    /// Per-SA statistics.
+    pub stats: MacsecSaStats,
+}
+
+/// A receive secure channel reported by the kernel.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub struct MacsecRxScState {
+    /// The secure channel identifier of the peer.
+    pub sci: u64,
+    /// Whether the secure channel is active.
+    pub active: Option<bool>,
+    /// The receive secure associations.
+    pub sa_list: Vec<MacsecSaState>,
+    /// Per-RX-SC statistics.
+    pub stats: MacsecRxScStats,
 }
 
 /// Per-SecY statistics.
@@ -638,13 +686,12 @@ impl MacsecConfig {
     /// list is the complete desired set and therefore deletes entries which
     /// are not listed. `Some(Vec::new())` deletes all entries of that list.
     ///
-    /// Existing SAs are matched by AN (within the SC for RX SAs). Since the
-    /// kernel never reports SA keys or salts, a key or salt in a listed SA
-    /// is only used when the SA has to be created. Changing the key of an
-    /// existing SA requires deleting and re-adding the SA.
-    pub fn to_messages(
+    /// Existing SAs are matched by AN (within the SC for RX SAs). The
+    /// current state determines the XPN encoding and key length; read-only
+    /// SecY properties from the desired configuration are not applied.
+    pub(crate) fn to_messages(
         &self,
-        current: &Self,
+        current: &MacsecState,
     ) -> Result<Vec<MacsecMessage>, MacsecError> {
         let desired = self;
         if desired.ifindex != current.ifindex {
@@ -656,21 +703,19 @@ impl MacsecConfig {
 
         let mut messages = Vec::new();
 
-        if let Some(offload) = desired.secy.offload
+        if let Some(offload) = desired.offload
             && current.secy.offload != Some(offload)
         {
             messages.push(MacsecOffload::new(desired.ifindex, offload).build());
         }
 
-        let xpn = desired.is_xpn();
-        let current_tx_sa = current.tx_sa.as_deref().unwrap_or(&[]);
-        let current_rx_sc = current.rx_sc.as_deref().unwrap_or(&[]);
+        let xpn = current.is_xpn();
 
         if let Some(tx_sa) = &desired.tx_sa {
             messages.extend(tx_sa_messages(
                 desired.ifindex,
                 tx_sa,
-                current_tx_sa,
+                &current.tx_sa,
                 xpn,
             )?);
         }
@@ -679,7 +724,7 @@ impl MacsecConfig {
             messages.extend(rx_sc_messages(
                 desired.ifindex,
                 rx_sc,
-                current_rx_sc,
+                &current.rx_sc,
                 xpn,
             )?);
         }
@@ -691,7 +736,7 @@ impl MacsecConfig {
 fn tx_sa_messages(
     ifindex: u32,
     desired: &[MacsecSaConfig],
-    current: &[MacsecSaConfig],
+    current: &[MacsecSaState],
     xpn: bool,
 ) -> Result<Vec<MacsecMessage>, MacsecError> {
     let mut messages = Vec::new();
@@ -743,7 +788,7 @@ fn tx_sa_messages(
 fn rx_sc_messages(
     ifindex: u32,
     desired: &[MacsecRxScConfig],
-    current: &[MacsecRxScConfig],
+    current: &[MacsecRxScState],
     xpn: bool,
 ) -> Result<Vec<MacsecMessage>, MacsecError> {
     let mut messages = Vec::new();
@@ -779,9 +824,8 @@ fn rx_sc_messages(
         }
 
         if let Some(wanted_sas) = &wanted_sc.sa_list {
-            let current_sas = current_sc
-                .and_then(|sc| sc.sa_list.as_deref())
-                .unwrap_or(&[]);
+            let current_sas =
+                current_sc.map(|sc| sc.sa_list.as_slice()).unwrap_or(&[]);
             messages.extend(rx_sa_messages(
                 ifindex,
                 wanted_sc.sci,
@@ -799,7 +843,7 @@ fn rx_sa_messages(
     ifindex: u32,
     sci: u64,
     desired: &[MacsecSaConfig],
-    current: &[MacsecSaConfig],
+    current: &[MacsecSaState],
     xpn: bool,
 ) -> Result<Vec<MacsecMessage>, MacsecError> {
     let mut messages = Vec::new();
@@ -892,15 +936,15 @@ fn rx_sa_from_config(
     }
 }
 
-impl TryFrom<MacsecMessage> for MacsecConfig {
+impl TryFrom<MacsecMessage> for MacsecState {
     type Error = MacsecError;
 
     fn try_from(message: MacsecMessage) -> Result<Self, Self::Error> {
         let mut ifindex = None;
-        let mut secy = MacsecSecyConfig::default();
+        let mut secy = MacsecSecyState::default();
         let mut secy_seen = false;
-        let mut tx_sa = None;
-        let mut rx_sc = None;
+        let mut tx_sa = Vec::new();
+        let mut rx_sc = Vec::new();
         let mut secy_stats = MacsecSecyStats::default();
         let mut tx_sc_stats = MacsecTxScStats::default();
 
@@ -955,18 +999,16 @@ impl TryFrom<MacsecMessage> for MacsecConfig {
                     }
                 }
                 MacsecAttribute::TxsaList(list) => {
-                    tx_sa = Some(
-                        list.iter()
-                            .map(parse_sa)
-                            .collect::<Result<Vec<_>, _>>()?,
-                    );
+                    tx_sa = list
+                        .iter()
+                        .map(parse_sa)
+                        .collect::<Result<Vec<_>, _>>()?;
                 }
                 MacsecAttribute::RxscList(list) => {
-                    rx_sc = Some(
-                        list.iter()
-                            .map(parse_rx_sc)
-                            .collect::<Result<Vec<_>, _>>()?,
-                    );
+                    rx_sc = list
+                        .iter()
+                        .map(parse_rx_sc)
+                        .collect::<Result<Vec<_>, _>>()?;
                 }
                 MacsecAttribute::TxscStats(attrs) => {
                     tx_sc_stats = parse_tx_sc_stats(&attrs);
@@ -1014,8 +1056,8 @@ impl TryFrom<MacsecMessage> for MacsecConfig {
     }
 }
 
-fn parse_sa(list: &MacsecSaList) -> Result<MacsecSaConfig, MacsecError> {
-    let mut sa = MacsecSaConfig::default();
+fn parse_sa(list: &MacsecSaList) -> Result<MacsecSaState, MacsecError> {
+    let mut sa = MacsecSaState::default();
     for attr in &list.attributes {
         match attr {
             MacsecSaAttribute::An(value) => sa.an = *value,
@@ -1023,7 +1065,7 @@ fn parse_sa(list: &MacsecSaList) -> Result<MacsecSaConfig, MacsecError> {
             MacsecSaAttribute::Pn32(value) => sa.pn = Some(u64::from(*value)),
             MacsecSaAttribute::Pn64(value) => sa.pn = Some(*value),
             MacsecSaAttribute::KeyId(value) => {
-                sa.key_id = Some(MacsecKeyId::from_bytes(value)?);
+                sa.key_id = MacsecKeyId::from_bytes(value)?;
             }
             MacsecSaAttribute::Ssci(value) => sa.ssci = Some(*value),
             MacsecSaAttribute::Stats(attrs) => sa.stats = parse_sa_stats(attrs),
@@ -1037,8 +1079,8 @@ fn parse_sa(list: &MacsecSaList) -> Result<MacsecSaConfig, MacsecError> {
     Ok(sa)
 }
 
-fn parse_rx_sc(list: &MacsecRxscList) -> Result<MacsecRxScConfig, MacsecError> {
-    let mut rx_sc = MacsecRxScConfig::default();
+fn parse_rx_sc(list: &MacsecRxscList) -> Result<MacsecRxScState, MacsecError> {
+    let mut rx_sc = MacsecRxScState::default();
     for attr in &list.attributes {
         match attr {
             MacsecRxscAttribute::Sci(value) => rx_sc.sci = *value,
@@ -1046,9 +1088,8 @@ fn parse_rx_sc(list: &MacsecRxscList) -> Result<MacsecRxScConfig, MacsecError> {
                 rx_sc.active = Some(*value != 0)
             }
             MacsecRxscAttribute::SaList(list) => {
-                rx_sc.sa_list = Some(
-                    list.iter().map(parse_sa).collect::<Result<Vec<_>, _>>()?,
-                );
+                rx_sc.sa_list =
+                    list.iter().map(parse_sa).collect::<Result<Vec<_>, _>>()?;
             }
             MacsecRxscAttribute::Stats(attrs) => {
                 rx_sc.stats = parse_rx_sc_stats(attrs)
@@ -1186,6 +1227,8 @@ fn parse_sa_stats(attrs: &[MacsecSaStatsAttribute]) -> MacsecSaStats {
 }
 #[cfg(test)]
 mod tests {
+    use netlink_packet_core::ParseableParametrized;
+    use netlink_packet_generic::GenlHeader;
     use pretty_assertions::assert_eq;
 
     use super::*;
@@ -1356,7 +1399,10 @@ mod tests {
 
     #[test]
     fn to_messages_adds_tx_sa() {
-        let current = MacsecConfig::new(3);
+        let current = MacsecState {
+            ifindex: 3,
+            ..Default::default()
+        };
         let mut desired = MacsecConfig::new(3);
         let mut sa = MacsecSaConfig::new(0);
         sa.pn = Some(1);
@@ -1384,12 +1430,49 @@ mod tests {
     }
 
     #[test]
-    fn to_messages_purges_lists() {
-        let mut current = MacsecConfig::new(3);
+    fn to_messages_uses_current_xpn_state() {
+        let current = MacsecState {
+            ifindex: 3,
+            secy: MacsecSecyState {
+                cipher_suite: MacSecCipherId::GcmAesXpn128,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut desired = MacsecConfig::new(3);
         let mut sa = MacsecSaConfig::new(0);
-        sa.active = Some(true);
-        current.tx_sa = Some(vec![sa]);
-        current.rx_sc = Some(vec![MacsecRxScConfig::new(9)]);
+        sa.pn = Some(0x1_0000_0001);
+        sa.key = Some(MacsecKey::new(vec![0x81; 16]));
+        sa.key_id = Some(MacsecKeyId::new([0x01; 16]));
+        sa.salt = Some([0x83; MACSEC_SALT_LEN]);
+        sa.ssci = Some(7);
+        desired.tx_sa = Some(vec![sa]);
+
+        let messages = desired.to_messages(&current).unwrap();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].cmd, MacsecCmd::AddTxsa);
+        assert!(matches!(
+            messages[0].attributes[1],
+            MacsecAttribute::SaConfig(ref attrs)
+                if attrs.iter().any(|attr| matches!(attr, MacsecSaAttribute::Pn64(0x1_0000_0001)))
+        ));
+    }
+
+    #[test]
+    fn to_messages_purges_lists() {
+        let mut current = MacsecState {
+            ifindex: 3,
+            ..Default::default()
+        };
+        current.tx_sa = vec![MacsecSaState {
+            an: 0,
+            active: Some(true),
+            ..Default::default()
+        }];
+        current.rx_sc = vec![MacsecRxScState {
+            sci: 9,
+            ..Default::default()
+        }];
 
         let mut desired = MacsecConfig::new(3);
         desired.tx_sa = Some(Vec::new());
@@ -1404,9 +1487,15 @@ mod tests {
 
     #[test]
     fn to_messages_none_leaves_state_untouched() {
-        let mut current = MacsecConfig::new(3);
-        current.tx_sa = Some(vec![MacsecSaConfig::new(0)]);
-        current.rx_sc = Some(vec![MacsecRxScConfig::new(9)]);
+        let mut current = MacsecState {
+            ifindex: 3,
+            ..Default::default()
+        };
+        current.tx_sa = vec![MacsecSaState::default()];
+        current.rx_sc = vec![MacsecRxScState {
+            sci: 9,
+            ..Default::default()
+        }];
 
         let desired = MacsecConfig::new(3);
         assert!(desired.to_messages(&current).unwrap().is_empty());
@@ -1414,10 +1503,21 @@ mod tests {
 
     #[test]
     fn to_messages_overrides_tx_sa_list() {
-        let mut current = MacsecConfig::new(3);
-        let mut active = MacsecSaConfig::new(0);
-        active.active = Some(true);
-        current.tx_sa = Some(vec![active, MacsecSaConfig::new(1)]);
+        let mut current = MacsecState {
+            ifindex: 3,
+            ..Default::default()
+        };
+        current.tx_sa = vec![
+            MacsecSaState {
+                an: 0,
+                active: Some(true),
+                ..Default::default()
+            },
+            MacsecSaState {
+                an: 1,
+                ..Default::default()
+            },
+        ];
 
         let mut desired = MacsecConfig::new(3);
         desired.tx_sa = Some(vec![MacsecSaConfig::new(1)]);
@@ -1430,10 +1530,15 @@ mod tests {
 
     #[test]
     fn to_messages_rx_sa_list_none_keeps_sas() {
-        let mut current = MacsecConfig::new(3);
-        let mut sc = MacsecRxScConfig::new(9);
-        sc.sa_list = Some(vec![MacsecSaConfig::new(0)]);
-        current.rx_sc = Some(vec![sc]);
+        let mut current = MacsecState {
+            ifindex: 3,
+            ..Default::default()
+        };
+        current.rx_sc = vec![MacsecRxScState {
+            sci: 9,
+            sa_list: vec![MacsecSaState::default()],
+            ..Default::default()
+        }];
 
         let mut desired = MacsecConfig::new(3);
         desired.rx_sc = Some(vec![MacsecRxScConfig::new(9)]);
@@ -1443,12 +1548,18 @@ mod tests {
 
     #[test]
     fn to_messages_purges_rx_sa_list() {
-        let mut current = MacsecConfig::new(3);
-        let mut sc = MacsecRxScConfig::new(9);
-        let mut sa = MacsecSaConfig::new(0);
-        sa.active = Some(true);
-        sc.sa_list = Some(vec![sa]);
-        current.rx_sc = Some(vec![sc]);
+        let mut current = MacsecState {
+            ifindex: 3,
+            ..Default::default()
+        };
+        current.rx_sc = vec![MacsecRxScState {
+            sci: 9,
+            sa_list: vec![MacsecSaState {
+                active: Some(true),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }];
 
         let mut desired = MacsecConfig::new(3);
         let mut sc = MacsecRxScConfig::new(9);
@@ -1463,10 +1574,14 @@ mod tests {
 
     #[test]
     fn to_messages_adds_rx_sa() {
-        let mut current = MacsecConfig::new(3);
-        let mut sc = MacsecRxScConfig::new(9);
-        sc.sa_list = Some(Vec::new());
-        current.rx_sc = Some(vec![sc]);
+        let mut current = MacsecState {
+            ifindex: 3,
+            ..Default::default()
+        };
+        current.rx_sc = vec![MacsecRxScState {
+            sci: 9,
+            ..Default::default()
+        }];
 
         let mut desired = MacsecConfig::new(3);
         let mut sc = MacsecRxScConfig::new(9);
@@ -1483,8 +1598,98 @@ mod tests {
         assert_eq!(messages[0].cmd, MacsecCmd::AddRxsa);
     }
 
+    // nlmon capture on the `dev` VM of the kernel reply to
+    // `ip macsec show` after adding XPN TX and RX SAs. The generic netlink
+    // header is kept at the start of the bytes.
     #[test]
-    fn parse_macsec_config() {
+    fn parse_nlmon_dump() {
+        const RAW: &[u8] = &[
+            0x00, 0x01, 0x00, 0x00, 0x08, 0x00, 0x01, 0x00, 0x09, 0x00, 0x00,
+            0x00, 0x0c, 0x00, 0x09, 0x00, 0x05, 0x00, 0x01, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x74, 0x00, 0x04, 0x00, 0x0c, 0x00, 0x01, 0x00, 0x0e,
+            0xd1, 0x49, 0x08, 0x27, 0x84, 0x00, 0x01, 0x0c, 0x00, 0x04, 0x00,
+            0x03, 0x00, 0x00, 0x01, 0x00, 0xc2, 0x80, 0x00, 0x05, 0x00, 0x05,
+            0x00, 0x10, 0x00, 0x00, 0x00, 0x05, 0x00, 0x08, 0x00, 0x01, 0x00,
+            0x00, 0x00, 0x05, 0x00, 0x06, 0x00, 0x01, 0x00, 0x00, 0x00, 0x05,
+            0x00, 0x07, 0x00, 0x01, 0x00, 0x00, 0x00, 0x05, 0x00, 0x09, 0x00,
+            0x02, 0x00, 0x00, 0x00, 0x05, 0x00, 0x0a, 0x00, 0x01, 0x00, 0x00,
+            0x00, 0x05, 0x00, 0x0b, 0x00, 0x01, 0x00, 0x00, 0x00, 0x05, 0x00,
+            0x0c, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 0x00, 0x0d, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x05, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x08, 0x00, 0x03, 0x00, 0x64, 0x00, 0x00, 0x00, 0x34, 0x00, 0x07,
+            0x00, 0x0c, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x0c, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x0c, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x0c, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x64, 0x00, 0x08, 0x00, 0x0c, 0x00,
+            0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0c,
+            0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x0c, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x0c, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x0c, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x0c, 0x00, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x0c, 0x00, 0x07, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x0c, 0x00, 0x08, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x54, 0x00, 0x05, 0x00, 0x50,
+            0x00, 0x01, 0x00, 0x14, 0x00, 0x06, 0x00, 0x08, 0x00, 0x06, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x07, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x05, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0c, 0x00,
+            0x03, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x14,
+            0x00, 0x05, 0x00, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01,
+            0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x08, 0x00, 0x08,
+            0x00, 0x00, 0x00, 0x00, 0x07, 0x05, 0x00, 0x02, 0x00, 0x01, 0x00,
+            0x00, 0x00, 0x04, 0x01, 0x06, 0x00, 0x00, 0x01, 0x01, 0x00, 0x05,
+            0x00, 0x02, 0x00, 0x01, 0x00, 0x00, 0x00, 0x0c, 0x00, 0x01, 0x00,
+            0x0e, 0xd1, 0x49, 0x08, 0x27, 0x84, 0x00, 0x09, 0x7c, 0x00, 0x04,
+            0x00, 0x0c, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x0c, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x0c, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x0c, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x0c, 0x00, 0x05, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0c, 0x00, 0x06, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0c, 0x00, 0x07, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0c, 0x00, 0x08,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0c, 0x00,
+            0x09, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0c,
+            0x00, 0x0a, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x6c, 0x00, 0x03, 0x00, 0x68, 0x00, 0x01, 0x00, 0x2c, 0x00, 0x06,
+            0x00, 0x08, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00,
+            0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x03, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x08, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x08, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 0x00, 0x01,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x0c, 0x00, 0x03, 0x00, 0x01, 0x00,
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x14, 0x00, 0x05, 0x00, 0x02,
+            0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02, 0x02,
+            0x02, 0x02, 0x02, 0x02, 0x08, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00,
+            0x09, 0x05, 0x00, 0x02, 0x00, 0x01, 0x00, 0x00, 0x00,
+        ];
+
+        let header = GenlHeader::parse(RAW).unwrap();
+        let message =
+            MacsecMessage::parse_with_param(&RAW[4..], header).unwrap();
+        let state = MacsecState::try_from(message).unwrap();
+
+        assert_eq!(state.ifindex, 9);
+        assert_eq!(state.secy.sci, 0x0ed1490827840001);
+        assert_eq!(state.secy.cipher_suite, MacSecCipherId::GcmAesXpn128);
+        assert_eq!(state.secy.window, Some(100));
+        assert_eq!(state.secy.offload, Some(MacSecOffload::Off));
+        assert!(state.is_xpn());
+        assert_eq!(state.tx_sa.len(), 1);
+        assert_eq!(state.tx_sa[0].an, 0);
+        assert_eq!(state.tx_sa[0].pn, Some(1));
+        assert_eq!(state.tx_sa[0].ssci, Some(7));
+        assert_eq!(state.tx_sa[0].key_id, MacsecKeyId::new([1; 16]));
+        assert_eq!(state.rx_sc.len(), 1);
+        assert_eq!(state.rx_sc[0].sci, 0x0ed1490827840009);
+        assert_eq!(state.rx_sc[0].sa_list.len(), 1);
+        assert_eq!(state.rx_sc[0].sa_list[0].pn, Some(1));
+        assert_eq!(state.rx_sc[0].sa_list[0].ssci, Some(9));
+        assert_eq!(state.rx_sc[0].sa_list[0].key_id, MacsecKeyId::new([2; 16]));
+    }
+
+    #[test]
+    fn parse_macsec_state() {
         let message = MacsecMessage {
             cmd: MacsecCmd::GetTxsc,
             attributes: vec![
@@ -1539,24 +1744,21 @@ mod tests {
             ],
         };
 
-        let config = MacsecConfig::try_from(message).unwrap();
-        assert_eq!(config.ifindex, 3);
-        assert_eq!(config.secy.sci, 0x0ed1490827840001);
-        assert_eq!(config.secy.cipher_suite, MacSecCipherId::GcmAesXpn128);
-        assert_eq!(config.secy.window, Some(100));
-        assert_eq!(config.secy.offload, Some(MacSecOffload::Off));
-        assert!(config.is_xpn());
-        let tx_sa = config.tx_sa.as_ref().unwrap();
-        assert_eq!(tx_sa.len(), 1);
-        assert_eq!(tx_sa[0].an, 0);
-        assert_eq!(tx_sa[0].pn, Some(5));
-        assert_eq!(tx_sa[0].ssci, Some(7));
-        let rx_sc = config.rx_sc.as_ref().unwrap();
-        assert_eq!(rx_sc.len(), 1);
-        assert_eq!(rx_sc[0].sci, 0x0ed1490827840009);
-        let sa_list = rx_sc[0].sa_list.as_ref().unwrap();
-        assert_eq!(sa_list.len(), 1);
-        assert_eq!(sa_list[0].pn, Some(8));
+        let state = MacsecState::try_from(message).unwrap();
+        assert_eq!(state.ifindex, 3);
+        assert_eq!(state.secy.sci, 0x0ed1490827840001);
+        assert_eq!(state.secy.cipher_suite, MacSecCipherId::GcmAesXpn128);
+        assert_eq!(state.secy.window, Some(100));
+        assert_eq!(state.secy.offload, Some(MacSecOffload::Off));
+        assert!(state.is_xpn());
+        assert_eq!(state.tx_sa.len(), 1);
+        assert_eq!(state.tx_sa[0].an, 0);
+        assert_eq!(state.tx_sa[0].pn, Some(5));
+        assert_eq!(state.tx_sa[0].ssci, Some(7));
+        assert_eq!(state.rx_sc.len(), 1);
+        assert_eq!(state.rx_sc[0].sci, 0x0ed1490827840009);
+        assert_eq!(state.rx_sc[0].sa_list.len(), 1);
+        assert_eq!(state.rx_sc[0].sa_list[0].pn, Some(8));
     }
 
     #[test]

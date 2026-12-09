@@ -9,8 +9,8 @@
 //! with the `rtnetlink` crate. This crate only manages the SecY state
 //! exposed by the `macsec` generic netlink family.
 //!
-//! [MacsecHandle::get_all] returns the parsed [MacsecConfig] of every SecY.
-//! Filter the returned vector by [MacsecConfig::ifindex] when needed.
+//! [MacsecHandle::get_all] returns the parsed [MacsecState] of every SecY.
+//! Filter the returned vector by [MacsecState::ifindex] when needed.
 //!
 //! A desired state is applied with a single [MacsecHandle::apply] call:
 //!
@@ -61,9 +61,9 @@ pub use netlink_packet_macsec::{
 pub use self::connection::new_connection;
 pub use self::{
     config::{
-        MACSEC_SALT_LEN, MacsecConfig, MacsecRxScConfig, MacsecRxScStats,
-        MacsecSaConfig, MacsecSaStats, MacsecSecyConfig, MacsecSecyStats,
-        MacsecTxScStats,
+        MACSEC_SALT_LEN, MacsecConfig, MacsecRxScConfig, MacsecRxScState,
+        MacsecRxScStats, MacsecSaConfig, MacsecSaState, MacsecSaStats,
+        MacsecSecyState, MacsecSecyStats, MacsecState, MacsecTxScStats,
     },
     connection::new_connection_with_socket,
     error::{ErrorKind, MacsecError},

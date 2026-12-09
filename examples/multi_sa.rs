@@ -58,7 +58,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
 
     if let Some(offload) = offload {
         let mut config = MacsecConfig::new(ifindex);
-        config.secy.offload = Some(offload);
+        config.offload = Some(offload);
         handle.apply(&config).await?;
         println!("set offload mode to {offload:?}");
     }
