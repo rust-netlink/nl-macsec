@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 
+use std::collections::HashSet;
+
 use netlink_packet_macsec::{
     MacSecCipherId, MacSecOffload, MacSecValidate, MacsecAttribute, MacsecCmd,
     MacsecMessage, MacsecOffloadAttribute, MacsecRxscAttribute, MacsecRxscList,
@@ -456,6 +458,11 @@ pub struct MacsecState {
 }
 
 impl MacsecState {
+    /// The key length required by the cipher suite, when known.
+    pub fn key_len(&self) -> Option<usize> {
+        self.secy.key_len()
+    }
+
     /// Whether the SecY uses an XPN cipher suite.
     pub fn is_xpn(&self) -> bool {
         self.secy.is_xpn()
@@ -498,6 +505,19 @@ pub struct MacsecSecyState {
 }
 
 impl MacsecSecyState {
+    /// The key length required by the cipher suite, when known.
+    pub fn key_len(&self) -> Option<usize> {
+        match self.cipher_suite {
+            MacSecCipherId::GcmAes128 | MacSecCipherId::GcmAesXpn128 => {
+                Some(16)
+            }
+            MacSecCipherId::GcmAes256 | MacSecCipherId::GcmAesXpn256 => {
+                Some(32)
+            }
+            _ => None,
+        }
+    }
+
     /// Whether the SecY uses an XPN cipher suite.
     pub fn is_xpn(&self) -> bool {
         matches!(
@@ -689,6 +709,8 @@ impl MacsecConfig {
     /// Existing SAs are matched by AN (within the SC for RX SAs). The
     /// current state determines the XPN encoding and key length; read-only
     /// SecY properties from the desired configuration are not applied.
+    /// Supplying a new key, key ID, SSCI or salt for an existing SA replaces
+    /// the SA. Replacing an XPN SA requires both its key and salt/SSCI.
     pub(crate) fn to_messages(
         &self,
         current: &MacsecState,
@@ -700,6 +722,9 @@ impl MacsecConfig {
                  ifindex values",
             ));
         }
+
+        validate_lists(desired)?;
+        validate_keys(&current.secy, desired)?;
 
         let mut messages = Vec::new();
 
@@ -733,6 +758,159 @@ impl MacsecConfig {
     }
 }
 
+fn validate_lists(config: &MacsecConfig) -> Result<(), MacsecError> {
+    if let Some(tx_sa) = &config.tx_sa {
+        validate_unique_ans("TX SA", tx_sa)?;
+    }
+    if let Some(rx_sc) = &config.rx_sc {
+        let mut scis = HashSet::new();
+        for sc in rx_sc {
+            if !scis.insert(sc.sci) {
+                return Err(invalid_input(
+                    "the desired RX SC list contains duplicate SCI values",
+                ));
+            }
+            if let Some(sa_list) = &sc.sa_list {
+                validate_unique_ans("RX SA", sa_list)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_unique_ans(
+    kind: &str,
+    sa_list: &[MacsecSaConfig],
+) -> Result<(), MacsecError> {
+    let mut ans = HashSet::new();
+    for sa in sa_list {
+        if !ans.insert(sa.an) {
+            return Err(invalid_input(&format!(
+                "the desired {kind} list contains duplicate AN {}",
+                sa.an
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn validate_keys(
+    secy: &MacsecSecyState,
+    config: &MacsecConfig,
+) -> Result<(), MacsecError> {
+    if let Some(tx_sa) = &config.tx_sa {
+        for sa in tx_sa {
+            validate_key(secy, sa)?;
+        }
+    }
+    if let Some(rx_sc) = &config.rx_sc {
+        for sc in rx_sc {
+            if let Some(sa_list) = &sc.sa_list {
+                for sa in sa_list {
+                    validate_key(secy, sa)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_key(
+    secy: &MacsecSecyState,
+    sa: &MacsecSaConfig,
+) -> Result<(), MacsecError> {
+    let Some(key) = &sa.key else {
+        return Ok(());
+    };
+    if let Some(expected) = secy.key_len()
+        && key.len() != expected
+    {
+        return Err(invalid_input(&format!(
+            "the secure association key must be {expected} bytes for the \
+             current cipher suite, got {}",
+            key.len()
+        )));
+    }
+    Ok(())
+}
+
+fn sa_needs_replacement(
+    wanted: &MacsecSaConfig,
+    current: &MacsecSaState,
+    xpn: bool,
+) -> Result<bool, MacsecError> {
+    let key_changed = wanted.key.is_some();
+    let key_id_changed = wanted
+        .key_id
+        .as_ref()
+        .is_some_and(|key_id| *key_id != current.key_id);
+    let ssci_changed = wanted.ssci.is_some() && wanted.ssci != current.ssci;
+    let salt_changed = wanted.salt.is_some();
+
+    if !key_changed && !key_id_changed && !ssci_changed && !salt_changed {
+        return Ok(false);
+    }
+
+    if !key_changed {
+        return Err(invalid_input(
+            "changing the key ID, SSCI or salt of an existing SA requires its \
+             key so the SA can be replaced",
+        ));
+    }
+
+    if xpn && (wanted.salt.is_none() || wanted.ssci.is_none()) {
+        return Err(invalid_input(
+            "replacing an XPN SA requires its salt and SSCI",
+        ));
+    }
+
+    Ok(true)
+}
+
+fn tx_sa_replacement(
+    ifindex: u32,
+    wanted: &MacsecSaConfig,
+    current: &MacsecSaState,
+    xpn: bool,
+) -> MacsecTxSa {
+    MacsecTxSa {
+        ifindex,
+        an: wanted.an,
+        pn: wanted.pn.or(current.pn).filter(|pn| *pn != 0).or(Some(1)),
+        xpn,
+        key: wanted.key.as_ref().map(|key| key.as_bytes().to_vec()),
+        key_id: Some(
+            wanted.key_id.unwrap_or(current.key_id).as_bytes().to_vec(),
+        ),
+        salt: wanted.salt,
+        ssci: wanted.ssci.or(current.ssci),
+        active: wanted.active.or(current.active),
+    }
+}
+
+fn rx_sa_replacement(
+    ifindex: u32,
+    sci: u64,
+    wanted: &MacsecSaConfig,
+    current: &MacsecSaState,
+    xpn: bool,
+) -> MacsecRxSa {
+    MacsecRxSa {
+        ifindex,
+        sci,
+        an: wanted.an,
+        pn: wanted.pn,
+        xpn,
+        key: wanted.key.as_ref().map(|key| key.as_bytes().to_vec()),
+        key_id: Some(
+            wanted.key_id.unwrap_or(current.key_id).as_bytes().to_vec(),
+        ),
+        salt: wanted.salt,
+        ssci: wanted.ssci.or(current.ssci),
+        active: wanted.active.or(current.active),
+    }
+}
+
 fn tx_sa_messages(
     ifindex: u32,
     desired: &[MacsecSaConfig],
@@ -763,20 +941,38 @@ fn tx_sa_messages(
                     .build(MacsecCmd::AddTxsa)?,
             ),
             Some(current_sa) => {
-                let mut update = MacsecTxSa::new(ifindex, wanted.an);
-                update.xpn = xpn;
-                let mut changed = false;
-                if wanted.pn.is_some() && wanted.pn != current_sa.pn {
-                    update.pn = wanted.pn;
-                    changed = true;
-                }
-                if wanted.active.is_some() && wanted.active != current_sa.active
-                {
-                    update.active = wanted.active;
-                    changed = true;
-                }
-                if changed {
-                    messages.push(update.build(MacsecCmd::UpdTxsa)?);
+                if sa_needs_replacement(wanted, current_sa, xpn)? {
+                    if current_sa.active == Some(true) {
+                        let mut deactivate =
+                            MacsecTxSa::new(ifindex, wanted.an);
+                        deactivate.active = Some(false);
+                        messages.push(deactivate.build(MacsecCmd::UpdTxsa)?);
+                    }
+                    messages.push(
+                        MacsecTxSa::new(ifindex, wanted.an)
+                            .build(MacsecCmd::DelTxsa)?,
+                    );
+                    messages.push(
+                        tx_sa_replacement(ifindex, wanted, current_sa, xpn)
+                            .build(MacsecCmd::AddTxsa)?,
+                    );
+                } else {
+                    let mut update = MacsecTxSa::new(ifindex, wanted.an);
+                    update.xpn = xpn;
+                    let mut changed = false;
+                    if wanted.pn.is_some() && wanted.pn != current_sa.pn {
+                        update.pn = wanted.pn;
+                        changed = true;
+                    }
+                    if wanted.active.is_some()
+                        && wanted.active != current_sa.active
+                    {
+                        update.active = wanted.active;
+                        changed = true;
+                    }
+                    if changed {
+                        messages.push(update.build(MacsecCmd::UpdTxsa)?);
+                    }
                 }
             }
         }
@@ -870,20 +1066,40 @@ fn rx_sa_messages(
                     .build(MacsecCmd::AddRxsa)?,
             ),
             Some(current_sa) => {
-                let mut update = MacsecRxSa::new(ifindex, sci, wanted.an);
-                update.xpn = xpn;
-                let mut changed = false;
-                if wanted.pn.is_some() && wanted.pn != current_sa.pn {
-                    update.pn = wanted.pn;
-                    changed = true;
-                }
-                if wanted.active.is_some() && wanted.active != current_sa.active
-                {
-                    update.active = wanted.active;
-                    changed = true;
-                }
-                if changed {
-                    messages.push(update.build(MacsecCmd::UpdRxsa)?);
+                if sa_needs_replacement(wanted, current_sa, xpn)? {
+                    if current_sa.active == Some(true) {
+                        let mut deactivate =
+                            MacsecRxSa::new(ifindex, sci, wanted.an);
+                        deactivate.active = Some(false);
+                        messages.push(deactivate.build(MacsecCmd::UpdRxsa)?);
+                    }
+                    messages.push(
+                        MacsecRxSa::new(ifindex, sci, wanted.an)
+                            .build(MacsecCmd::DelRxsa)?,
+                    );
+                    messages.push(
+                        rx_sa_replacement(
+                            ifindex, sci, wanted, current_sa, xpn,
+                        )
+                        .build(MacsecCmd::AddRxsa)?,
+                    );
+                } else {
+                    let mut update = MacsecRxSa::new(ifindex, sci, wanted.an);
+                    update.xpn = xpn;
+                    let mut changed = false;
+                    if wanted.pn.is_some() && wanted.pn != current_sa.pn {
+                        update.pn = wanted.pn;
+                        changed = true;
+                    }
+                    if wanted.active.is_some()
+                        && wanted.active != current_sa.active
+                    {
+                        update.active = wanted.active;
+                        changed = true;
+                    }
+                    if changed {
+                        messages.push(update.build(MacsecCmd::UpdRxsa)?);
+                    }
                 }
             }
         }
@@ -1684,6 +1900,214 @@ mod tests {
         assert_eq!(state.rx_sc[0].sa_list[0].pn, Some(1));
         assert_eq!(state.rx_sc[0].sa_list[0].ssci, Some(9));
         assert_eq!(state.rx_sc[0].sa_list[0].key_id, MacsecKeyId::new([2; 16]));
+    }
+
+    #[test]
+    fn to_messages_replaces_tx_sa_when_key_changes() {
+        let mut current = MacsecState {
+            ifindex: 3,
+            ..Default::default()
+        };
+        current.tx_sa = vec![MacsecSaState {
+            an: 0,
+            pn: Some(5),
+            key_id: MacsecKeyId::new([1; 16]),
+            active: Some(true),
+            ..Default::default()
+        }];
+
+        let mut wanted = MacsecSaConfig::new(0);
+        wanted.pn = Some(1);
+        wanted.key = Some(MacsecKey::new(vec![0x82; 16]));
+        wanted.key_id = Some(MacsecKeyId::new([2; 16]));
+        wanted.active = Some(true);
+        let mut config = MacsecConfig::new(3);
+        config.tx_sa = Some(vec![wanted]);
+
+        let messages = config.to_messages(&current).unwrap();
+        assert_eq!(messages.len(), 3);
+        assert_eq!(messages[0].cmd, MacsecCmd::UpdTxsa);
+        assert_eq!(messages[1].cmd, MacsecCmd::DelTxsa);
+        assert_eq!(messages[2].cmd, MacsecCmd::AddTxsa);
+    }
+
+    #[test]
+    fn to_messages_requires_key_to_change_key_id() {
+        let mut current = MacsecState {
+            ifindex: 3,
+            ..Default::default()
+        };
+        current.tx_sa = vec![MacsecSaState {
+            an: 0,
+            key_id: MacsecKeyId::new([1; 16]),
+            ..Default::default()
+        }];
+
+        let mut wanted = MacsecSaConfig::new(0);
+        wanted.key_id = Some(MacsecKeyId::new([2; 16]));
+        let mut config = MacsecConfig::new(3);
+        config.tx_sa = Some(vec![wanted]);
+
+        let error = config.to_messages(&current).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidInput);
+        assert!(error.message().contains("requires its key"));
+    }
+
+    #[test]
+    fn to_messages_replaces_xpn_sa_when_key_changes() {
+        let mut current = MacsecState {
+            ifindex: 3,
+            secy: MacsecSecyState {
+                cipher_suite: MacSecCipherId::GcmAesXpn128,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        current.tx_sa = vec![MacsecSaState {
+            an: 0,
+            pn: Some(5),
+            ssci: Some(7),
+            key_id: MacsecKeyId::new([1; 16]),
+            active: Some(true),
+            ..Default::default()
+        }];
+
+        let mut wanted = MacsecSaConfig::new(0);
+        wanted.pn = Some(1);
+        wanted.ssci = Some(7);
+        wanted.salt = Some([0x83; MACSEC_SALT_LEN]);
+        wanted.key = Some(MacsecKey::new(vec![0x82; 16]));
+        wanted.key_id = Some(MacsecKeyId::new([2; 16]));
+        wanted.active = Some(true);
+        let mut config = MacsecConfig::new(3);
+        config.tx_sa = Some(vec![wanted]);
+
+        let messages = config.to_messages(&current).unwrap();
+        assert_eq!(messages.len(), 3);
+        assert_eq!(messages[2].cmd, MacsecCmd::AddTxsa);
+    }
+
+    #[test]
+    fn to_messages_replaces_rx_sa_when_key_changes() {
+        let mut current = MacsecState {
+            ifindex: 3,
+            ..Default::default()
+        };
+        current.rx_sc = vec![MacsecRxScState {
+            sci: 9,
+            sa_list: vec![MacsecSaState {
+                an: 0,
+                key_id: MacsecKeyId::new([1; 16]),
+                active: Some(true),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }];
+
+        let mut sa = MacsecSaConfig::new(0);
+        sa.key = Some(MacsecKey::new(vec![0x82; 16]));
+        sa.key_id = Some(MacsecKeyId::new([2; 16]));
+        sa.active = Some(true);
+        let mut sc = MacsecRxScConfig::new(9);
+        sc.sa_list = Some(vec![sa]);
+        let mut config = MacsecConfig::new(3);
+        config.rx_sc = Some(vec![sc]);
+
+        let messages = config.to_messages(&current).unwrap();
+        assert_eq!(messages.len(), 3);
+        assert_eq!(messages[0].cmd, MacsecCmd::UpdRxsa);
+        assert_eq!(messages[1].cmd, MacsecCmd::DelRxsa);
+        assert_eq!(messages[2].cmd, MacsecCmd::AddRxsa);
+    }
+
+    #[test]
+    fn to_messages_requires_xpn_salt_and_ssci_for_replacement() {
+        let mut current = MacsecState {
+            ifindex: 3,
+            secy: MacsecSecyState {
+                cipher_suite: MacSecCipherId::GcmAesXpn128,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        current.tx_sa = vec![MacsecSaState {
+            an: 0,
+            key_id: MacsecKeyId::new([1; 16]),
+            ..Default::default()
+        }];
+
+        let mut sa = MacsecSaConfig::new(0);
+        sa.key = Some(MacsecKey::new(vec![0x82; 16]));
+        let mut config = MacsecConfig::new(3);
+        config.tx_sa = Some(vec![sa]);
+
+        let error = config.to_messages(&current).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidInput);
+        assert!(error.message().contains("requires its salt and SSCI"));
+    }
+
+    #[test]
+    fn to_messages_rejects_duplicate_tx_an() {
+        let current = MacsecState {
+            ifindex: 3,
+            ..Default::default()
+        };
+        let mut config = MacsecConfig::new(3);
+        config.tx_sa =
+            Some(vec![MacsecSaConfig::new(0), MacsecSaConfig::new(0)]);
+
+        let error = config.to_messages(&current).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidInput);
+        assert!(error.message().contains("duplicate AN"));
+    }
+
+    #[test]
+    fn to_messages_rejects_duplicate_rx_sci() {
+        let current = MacsecState {
+            ifindex: 3,
+            ..Default::default()
+        };
+        let mut config = MacsecConfig::new(3);
+        config.rx_sc =
+            Some(vec![MacsecRxScConfig::new(9), MacsecRxScConfig::new(9)]);
+
+        let error = config.to_messages(&current).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidInput);
+        assert!(error.message().contains("duplicate SCI"));
+    }
+
+    #[test]
+    fn to_messages_rejects_duplicate_rx_an() {
+        let current = MacsecState {
+            ifindex: 3,
+            ..Default::default()
+        };
+        let mut sc = MacsecRxScConfig::new(9);
+        sc.sa_list = Some(vec![MacsecSaConfig::new(0), MacsecSaConfig::new(0)]);
+        let mut config = MacsecConfig::new(3);
+        config.rx_sc = Some(vec![sc]);
+
+        let error = config.to_messages(&current).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidInput);
+        assert!(error.message().contains("duplicate AN"));
+    }
+
+    #[test]
+    fn to_messages_rejects_wrong_key_length() {
+        let current = MacsecState {
+            ifindex: 3,
+            ..Default::default()
+        };
+        let mut sa = MacsecSaConfig::new(0);
+        sa.pn = Some(1);
+        sa.key = Some(MacsecKey::new(vec![0x82; 32]));
+        sa.key_id = Some(MacsecKeyId::new([2; 16]));
+        let mut config = MacsecConfig::new(3);
+        config.tx_sa = Some(vec![sa]);
+
+        let error = config.to_messages(&current).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidInput);
+        assert!(error.message().contains("16 bytes"));
     }
 
     #[test]

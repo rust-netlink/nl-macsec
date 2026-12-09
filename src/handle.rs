@@ -63,9 +63,9 @@ impl MacsecHandle {
     /// list are deleted, and `Some(Vec::new())` deletes all entries. `None`
     /// leaves the current entries untouched.
     ///
-    /// Creating a new SA requires its key; the kernel never reports keys,
-    /// so a configuration returned by [MacsecHandle::get_all] can only
-    /// update existing SAs.
+    /// Creating a new SA requires its key. Because the kernel never reports
+    /// keys, replacing an existing SA requires the new key in the desired
+    /// configuration; `apply` deactivates, deletes and re-adds that SA.
     ///
     /// Applying a configuration for an ifindex which does not exist, or
     /// which is not a MACsec SecY, returns [ErrorKind::NotFound].
