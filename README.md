@@ -19,7 +19,7 @@ call:
 use nl_macsec::{MacsecConfig, MacsecKey, MacsecKeyId, MacsecSaConfig};
 
 async fn configure() -> Result<(), Box<dyn std::error::Error>> {
-    let (conn, mut handle, _) = nl_macsec::new_connection()?;
+    let (conn, handle, _) = nl_macsec::new_connection()?;
     tokio::spawn(conn);
 
     let current = handle.get_all().await?;
@@ -45,7 +45,7 @@ desired sets when they are `Some`. Set `tx_sa` or `rx_sc` to
 use nl_macsec::MacsecConfig;
 
 async fn delete() -> Result<(), Box<dyn std::error::Error>> {
-    let (conn, mut handle, _) = nl_macsec::new_connection()?;
+    let (conn, handle, _) = nl_macsec::new_connection()?;
     tokio::spawn(conn);
 
     let mut config = MacsecConfig::new(3);

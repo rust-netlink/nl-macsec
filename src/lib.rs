@@ -18,7 +18,7 @@
 //! use nl_macsec::{MacsecConfig, MacsecKey, MacsecKeyId, MacsecSaConfig};
 //!
 //! async fn apply_config() -> Result<(), Box<dyn std::error::Error>> {
-//!     let (conn, mut handle, _) = nl_macsec::new_connection()?;
+//!     let (conn, handle, _) = nl_macsec::new_connection()?;
 //!     tokio::spawn(conn);
 //!
 //!     let current = handle.get_all().await?;
@@ -49,6 +49,10 @@ mod key;
 mod redact;
 
 #[doc(no_inline)]
+pub use futures_channel::mpsc::UnboundedReceiver;
+#[doc(no_inline)]
+pub use genetlink::{GenetlinkError, RawGenlMessage};
+#[doc(no_inline)]
 pub use netlink_packet_core::NetlinkMessage;
 #[doc(no_inline)]
 pub use netlink_packet_generic::GenlMessage;
@@ -60,6 +64,10 @@ pub use netlink_packet_macsec::{
     MacsecSaStatsAttribute, MacsecSecyAttribute, MacsecSecyStatsAttribute,
     MacsecTxscStatsAttribute,
 };
+#[doc(no_inline)]
+pub use netlink_proto::Connection;
+#[doc(no_inline)]
+pub use netlink_sys::SocketAddr;
 
 #[cfg(feature = "tokio_socket")]
 pub use self::connection::new_connection;
