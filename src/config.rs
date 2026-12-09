@@ -8,7 +8,10 @@ use netlink_packet_macsec::{
     MacsecTxscStatsAttribute,
 };
 
-use crate::{ErrorKind, MacsecError};
+use crate::{
+    ErrorKind, MacsecError,
+    key::{MacsecKey, MacsecKeyId},
+};
 
 const MACSEC_NUM_AN: u8 = 4;
 const MACSEC_KEYID_LEN: usize = 16;
@@ -517,11 +520,13 @@ pub struct MacsecSaConfig {
     pub ssci: Option<u32>,
     /// Whether the association is active.
     pub active: Option<bool>,
-    /// The key identifier.
-    pub key_id: Vec<u8>,
+    /// The key identifier. On updates, `None` leaves the current key ID
+    /// unchanged and `Some` requires replacing the SA when it differs.
+    pub key_id: Option<MacsecKeyId>,
     /// The secure association key. The kernel never reports keys, this is
-    /// only used when applying a configuration which creates a new SA.
-    pub key: Option<Vec<u8>>,
+    /// only used when applying a configuration which creates or replaces an
+    /// SA.
+    pub key: Option<MacsecKey>,
     /// The XPN salt. The kernel never reports the salt, this is only used
     /// when applying a configuration which creates a new XPN SA.
     pub salt: Option<[u8; MACSEC_SALT_LEN]>,
@@ -853,8 +858,11 @@ fn tx_sa_from_config(
         an: config.an,
         pn: config.pn,
         xpn,
-        key: config.key.clone(),
-        key_id: Some(config.key_id.clone()),
+        key: config.key.as_ref().map(|key| key.as_bytes().to_vec()),
+        key_id: config
+            .key_id
+            .as_ref()
+            .map(|key_id| key_id.as_bytes().to_vec()),
         salt: config.salt,
         ssci: config.ssci,
         active: config.active,
@@ -873,8 +881,11 @@ fn rx_sa_from_config(
         an: config.an,
         pn: config.pn,
         xpn,
-        key: config.key.clone(),
-        key_id: Some(config.key_id.clone()),
+        key: config.key.as_ref().map(|key| key.as_bytes().to_vec()),
+        key_id: config
+            .key_id
+            .as_ref()
+            .map(|key_id| key_id.as_bytes().to_vec()),
         salt: config.salt,
         ssci: config.ssci,
         active: config.active,
@@ -944,10 +955,18 @@ impl TryFrom<MacsecMessage> for MacsecConfig {
                     }
                 }
                 MacsecAttribute::TxsaList(list) => {
-                    tx_sa = Some(list.iter().map(parse_sa).collect());
+                    tx_sa = Some(
+                        list.iter()
+                            .map(parse_sa)
+                            .collect::<Result<Vec<_>, _>>()?,
+                    );
                 }
                 MacsecAttribute::RxscList(list) => {
-                    rx_sc = Some(list.iter().map(parse_rx_sc).collect());
+                    rx_sc = Some(
+                        list.iter()
+                            .map(parse_rx_sc)
+                            .collect::<Result<Vec<_>, _>>()?,
+                    );
                 }
                 MacsecAttribute::TxscStats(attrs) => {
                     tx_sc_stats = parse_tx_sc_stats(&attrs);
@@ -995,7 +1014,7 @@ impl TryFrom<MacsecMessage> for MacsecConfig {
     }
 }
 
-fn parse_sa(list: &MacsecSaList) -> MacsecSaConfig {
+fn parse_sa(list: &MacsecSaList) -> Result<MacsecSaConfig, MacsecError> {
     let mut sa = MacsecSaConfig::default();
     for attr in &list.attributes {
         match attr {
@@ -1003,7 +1022,9 @@ fn parse_sa(list: &MacsecSaList) -> MacsecSaConfig {
             MacsecSaAttribute::Active(value) => sa.active = Some(*value != 0),
             MacsecSaAttribute::Pn32(value) => sa.pn = Some(u64::from(*value)),
             MacsecSaAttribute::Pn64(value) => sa.pn = Some(*value),
-            MacsecSaAttribute::KeyId(value) => sa.key_id = value.clone(),
+            MacsecSaAttribute::KeyId(value) => {
+                sa.key_id = Some(MacsecKeyId::from_bytes(value)?);
+            }
             MacsecSaAttribute::Ssci(value) => sa.ssci = Some(*value),
             MacsecSaAttribute::Stats(attrs) => sa.stats = parse_sa_stats(attrs),
             MacsecSaAttribute::Key(_)
@@ -1013,10 +1034,10 @@ fn parse_sa(list: &MacsecSaList) -> MacsecSaConfig {
             _ => (),
         }
     }
-    sa
+    Ok(sa)
 }
 
-fn parse_rx_sc(list: &MacsecRxscList) -> MacsecRxScConfig {
+fn parse_rx_sc(list: &MacsecRxscList) -> Result<MacsecRxScConfig, MacsecError> {
     let mut rx_sc = MacsecRxScConfig::default();
     for attr in &list.attributes {
         match attr {
@@ -1025,7 +1046,9 @@ fn parse_rx_sc(list: &MacsecRxscList) -> MacsecRxScConfig {
                 rx_sc.active = Some(*value != 0)
             }
             MacsecRxscAttribute::SaList(list) => {
-                rx_sc.sa_list = Some(list.iter().map(parse_sa).collect());
+                rx_sc.sa_list = Some(
+                    list.iter().map(parse_sa).collect::<Result<Vec<_>, _>>()?,
+                );
             }
             MacsecRxscAttribute::Stats(attrs) => {
                 rx_sc.stats = parse_rx_sc_stats(attrs)
@@ -1034,7 +1057,7 @@ fn parse_rx_sc(list: &MacsecRxscList) -> MacsecRxScConfig {
             _ => (),
         }
     }
-    rx_sc
+    Ok(rx_sc)
 }
 
 fn parse_secy_stats(attrs: &[MacsecSecyStatsAttribute]) -> MacsecSecyStats {
@@ -1337,8 +1360,8 @@ mod tests {
         let mut desired = MacsecConfig::new(3);
         let mut sa = MacsecSaConfig::new(0);
         sa.pn = Some(1);
-        sa.key = Some(vec![0x81; 16]);
-        sa.key_id = vec![0x01];
+        sa.key = Some(MacsecKey::new(vec![0x81; 16]));
+        sa.key_id = Some(MacsecKeyId::new([0x01; 16]));
         sa.active = Some(true);
         desired.tx_sa = Some(vec![sa]);
 
@@ -1352,9 +1375,7 @@ mod tests {
                 MacsecAttribute::SaConfig(vec![
                     MacsecSaAttribute::An(0),
                     MacsecSaAttribute::Pn32(1),
-                    MacsecSaAttribute::KeyId(vec![
-                        1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-                    ]),
+                    MacsecSaAttribute::KeyId(vec![1; 16]),
                     MacsecSaAttribute::Key(vec![0x81; 16]),
                     MacsecSaAttribute::Active(1),
                 ]),
@@ -1451,8 +1472,8 @@ mod tests {
         let mut sc = MacsecRxScConfig::new(9);
         let mut sa = MacsecSaConfig::new(0);
         sa.pn = Some(1);
-        sa.key = Some(vec![0x82; 16]);
-        sa.key_id = vec![0x02];
+        sa.key = Some(MacsecKey::new(vec![0x82; 16]));
+        sa.key_id = Some(MacsecKeyId::new([0x02; 16]));
         sa.active = Some(true);
         sc.sa_list = Some(vec![sa]);
         desired.rx_sc = Some(vec![sc]);

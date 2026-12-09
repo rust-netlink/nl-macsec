@@ -15,7 +15,7 @@
 //! A desired state is applied with a single [MacsecHandle::apply] call:
 //!
 //! ```no_run
-//! use nl_macsec::{MacsecConfig, MacsecSaConfig};
+//! use nl_macsec::{MacsecConfig, MacsecKey, MacsecKeyId, MacsecSaConfig};
 //!
 //! async fn apply_config() -> Result<(), Box<dyn std::error::Error>> {
 //!     let (conn, mut handle, _) = nl_macsec::new_connection()?;
@@ -27,8 +27,8 @@
 //!     let mut config = MacsecConfig::new(3);
 //!     let mut sa = MacsecSaConfig::new(0);
 //!     sa.pn = Some(1);
-//!     sa.key = Some(vec![0x81; 16]);
-//!     sa.key_id = vec![0x01];
+//!     sa.key = Some(MacsecKey::new(vec![0x81; 16]));
+//!     sa.key_id = Some(MacsecKeyId::new([0x01; 16]));
 //!     sa.active = Some(true);
 //!     config.tx_sa = Some(vec![sa]);
 //!     handle.apply(&config).await?;
@@ -45,6 +45,8 @@ mod config;
 mod connection;
 mod error;
 mod handle;
+mod key;
+mod redact;
 
 #[doc(no_inline)]
 pub use netlink_packet_macsec::{
@@ -66,6 +68,7 @@ pub use self::{
     connection::new_connection_with_socket,
     error::{ErrorKind, MacsecError},
     handle::MacsecHandle,
+    key::{MacsecKey, MacsecKeyId},
 };
 
 // Compile the examples of the README as doc tests.
