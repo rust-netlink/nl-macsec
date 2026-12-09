@@ -388,7 +388,7 @@ fn pad_key_id(key_id: &[u8]) -> Vec<u8> {
 }
 
 fn invalid_input(msg: &str) -> MacsecError {
-    MacsecError::new(ErrorKind::InvalidInput, msg.to_string(), None)
+    MacsecError::new(ErrorKind::InvalidInput, msg)
 }
 
 /// A desired MACsec configuration.
@@ -1033,15 +1033,13 @@ impl TryFrom<MacsecMessage> for MacsecState {
         let ifindex = ifindex.ok_or_else(|| {
             MacsecError::new(
                 ErrorKind::DecodeError,
-                "the MACsec dump message has no ifindex".to_string(),
-                None,
+                "the MACsec dump message has no ifindex",
             )
         })?;
         if !secy_seen {
             return Err(MacsecError::new(
                 ErrorKind::DecodeError,
-                "the MACsec dump message has no SecY attributes".to_string(),
-                None,
+                "the MACsec dump message has no SecY attributes",
             ));
         }
 

@@ -84,7 +84,6 @@ impl MacsecKeyId {
                     "the secure association key ID must be at most {} bytes",
                     Self::LEN
                 ),
-                None,
             ));
         }
         let mut key_id = [0u8; Self::LEN];

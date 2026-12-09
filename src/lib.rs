@@ -49,6 +49,10 @@ mod key;
 mod redact;
 
 #[doc(no_inline)]
+pub use netlink_packet_core::NetlinkMessage;
+#[doc(no_inline)]
+pub use netlink_packet_generic::GenlMessage;
+#[doc(no_inline)]
 pub use netlink_packet_macsec::{
     MacSecCipherId, MacSecOffload, MacSecValidate, MacsecAttribute, MacsecCmd,
     MacsecMessage, MacsecOffloadAttribute, MacsecRxscAttribute, MacsecRxscList,

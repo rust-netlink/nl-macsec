@@ -80,7 +80,6 @@ impl MacsecHandle {
                     "MACsec SecY with ifindex {} does not exist",
                     config.ifindex
                 ),
-                None,
             ));
         };
 
@@ -106,7 +105,7 @@ impl MacsecHandle {
 
         match self.handle.request(nl_msg.clone()).await {
             Ok(stream) => Ok(parse_nl_msg_stream(nl_msg, stream)),
-            Err(e) => Err(MacsecError::new(
+            Err(e) => Err(MacsecError::with_netlink_message(
                 ErrorKind::NetlinkError,
                 format!("Netlink request failed: {e}"),
                 Some(nl_msg),
@@ -155,23 +154,27 @@ fn parse_nl_msg_stream(
                     // An acknowledgement holds no error code and completes
                     // the request.
                     NetlinkPayload::Error(err) if err.code.is_none() => None,
-                    NetlinkPayload::Error(err) => Some(Err(MacsecError::new(
-                        ErrorKind::KernelError,
-                        netlink_error_message(&err),
-                        Some((*nl_msg).clone()),
-                    ))),
+                    NetlinkPayload::Error(err) => {
+                        Some(Err(MacsecError::with_errno(
+                            ErrorKind::KernelError,
+                            netlink_error_message(&err),
+                            err.code.map(|code| errno_from_code(code.get())),
+                            Some((*nl_msg).clone()),
+                        )))
+                    }
                     // A dump reports its error code in the message which
                     // ends the dump.
                     NetlinkPayload::Done(done) => {
                         if done.code == 0 {
                             None
                         } else {
-                            Some(Err(MacsecError::new(
+                            Some(Err(MacsecError::with_errno(
                                 ErrorKind::KernelError,
                                 format!(
                                     "Netlink dump failed: {}",
                                     io::Error::from_raw_os_error(-done.code)
                                 ),
+                                Some(errno_from_code(done.code)),
                                 Some((*nl_msg).clone()),
                             )))
                         }
@@ -179,13 +182,14 @@ fn parse_nl_msg_stream(
                     NetlinkPayload::Noop => None,
                     // An overrun message holds raw bytes of a message which
                     // could not be read, attach the request instead.
-                    NetlinkPayload::Overrun(_) => Some(Err(MacsecError::new(
-                        ErrorKind::Bug,
-                        "Netlink message overrun, messages were lost"
-                            .to_string(),
-                        Some((*nl_msg).clone()),
-                    ))),
-                    payload => Some(Err(MacsecError::new(
+                    NetlinkPayload::Overrun(_) => {
+                        Some(Err(MacsecError::with_netlink_message(
+                            ErrorKind::Bug,
+                            "Netlink message overrun, messages were lost",
+                            Some((*nl_msg).clone()),
+                        )))
+                    }
+                    payload => Some(Err(MacsecError::with_netlink_message(
                         ErrorKind::Bug,
                         format!(
                             "Unexpected NetlinkPayload type: {}",
@@ -195,13 +199,18 @@ fn parse_nl_msg_stream(
                     ))),
                 }
             }
-            Err(e) => Some(Err(MacsecError::new(
+            Err(e) => Some(Err(MacsecError::with_netlink_message(
                 ErrorKind::DecodeError,
                 format!("netlink decode error: {e}"),
                 Some((*nl_msg).clone()),
             ))),
         })
     })
+}
+
+/// Convert a kernel error code into a positive errno.
+fn errno_from_code(code: i32) -> i32 {
+    if code < 0 { -code } else { code }
 }
 
 /// Describe a netlink error by its errno.
@@ -297,11 +306,12 @@ mod tests {
 
         assert_eq!(replies.len(), 1);
         let err = replies[0].as_ref().expect_err("expected an error");
-        assert_eq!(err.kind, ErrorKind::KernelError);
+        assert_eq!(err.kind(), ErrorKind::KernelError);
+        assert_eq!(err.errno(), Some(22));
         assert!(
-            err.msg.contains("Invalid argument"),
+            err.message().contains("Invalid argument"),
             "unexpected error message: {}",
-            err.msg
+            err.message()
         );
     }
 
@@ -311,11 +321,12 @@ mod tests {
 
         assert_eq!(replies.len(), 1);
         let err = replies[0].as_ref().expect_err("expected an error");
-        assert_eq!(err.kind, ErrorKind::KernelError);
+        assert_eq!(err.kind(), ErrorKind::KernelError);
+        assert_eq!(err.errno(), Some(19));
         assert!(
-            err.msg.contains("No such device"),
+            err.message().contains("No such device"),
             "unexpected error message: {}",
-            err.msg
+            err.message()
         );
     }
 
@@ -329,6 +340,6 @@ mod tests {
 
         assert_eq!(replies.len(), 1);
         let err = replies[0].as_ref().expect_err("expected an error");
-        assert_eq!(err.kind, ErrorKind::Bug);
+        assert_eq!(err.kind(), ErrorKind::Bug);
     }
 }

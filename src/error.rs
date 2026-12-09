@@ -39,44 +39,94 @@ impl std::fmt::Display for ErrorKind {
     }
 }
 
+/// An error reported by the MACsec netlink layer.
+///
+/// The fields are private so the error can gain structured context without
+/// breaking callers. Key material in the attached netlink request is
+/// redacted before the error is constructed.
 #[derive(Clone, Eq, PartialEq, Debug)]
+#[non_exhaustive]
 pub struct MacsecError {
-    pub kind: ErrorKind,
-    pub msg: String,
-    pub netlink_msg: Option<NetlinkMessage<GenlMessage<MacsecMessage>>>,
+    kind: ErrorKind,
+    msg: String,
+    errno: Option<i32>,
+    netlink_msg: Option<NetlinkMessage<GenlMessage<MacsecMessage>>>,
 }
 
 impl std::fmt::Display for MacsecError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if let Some(nl_msg) = self.netlink_msg.as_ref() {
-            write!(
-                f,
-                "{}: {}, netlink message: {:?}",
-                self.kind, self.msg, nl_msg
-            )
-        } else {
-            write!(f, "{}: {}", self.kind, self.msg)
-        }
+        write!(f, "{}: {}", self.kind, self.msg)
     }
 }
 
 impl std::error::Error for MacsecError {}
 
 impl MacsecError {
-    /// Create a new [MacsecError].
-    pub fn new(
+    /// Create a new [MacsecError] without an attached netlink request.
+    pub fn new(kind: ErrorKind, msg: impl Into<String>) -> Self {
+        Self {
+            kind,
+            msg: msg.into(),
+            errno: None,
+            netlink_msg: None,
+        }
+    }
+
+    /// Create an error and attach a redacted copy of the netlink request.
+    pub(crate) fn with_netlink_message(
         kind: ErrorKind,
-        msg: String,
+        msg: impl Into<String>,
         netlink_msg: Option<NetlinkMessage<GenlMessage<MacsecMessage>>>,
     ) -> Self {
         Self {
             kind,
-            msg,
+            msg: msg.into(),
+            errno: None,
             netlink_msg: netlink_msg.map(|mut netlink_msg| {
                 crate::redact::redact_message(&mut netlink_msg);
                 netlink_msg
             }),
         }
+    }
+
+    /// Create a kernel error with a positive errno.
+    pub(crate) fn with_errno(
+        kind: ErrorKind,
+        msg: impl Into<String>,
+        errno: Option<i32>,
+        netlink_msg: Option<NetlinkMessage<GenlMessage<MacsecMessage>>>,
+    ) -> Self {
+        Self {
+            kind,
+            msg: msg.into(),
+            errno,
+            netlink_msg: netlink_msg.map(|mut netlink_msg| {
+                crate::redact::redact_message(&mut netlink_msg);
+                netlink_msg
+            }),
+        }
+    }
+
+    /// Return the kind of this error.
+    pub fn kind(&self) -> ErrorKind {
+        self.kind
+    }
+
+    /// Return the human-readable error message.
+    pub fn message(&self) -> &str {
+        &self.msg
+    }
+
+    /// Return the positive errno of a kernel error, when available.
+    pub fn errno(&self) -> Option<i32> {
+        self.errno
+    }
+
+    /// Return the redacted netlink request attached to this error.
+    pub fn netlink_message(
+        &self,
+    ) -> Option<&NetlinkMessage<GenlMessage<MacsecMessage>>> {
+        self.netlink_msg.as_ref()
     }
 }
 
@@ -112,18 +162,20 @@ mod tests {
             MacsecMessage::parse_with_param(&NLMON_ADD_TXSA[4..], header)
                 .unwrap();
         let nl_msg = NetlinkMessage::from(GenlMessage::from_payload(message));
-        let error = MacsecError::new(
+        let error = MacsecError::with_netlink_message(
             ErrorKind::KernelError,
-            "permission denied".to_string(),
+            "permission denied",
             Some(nl_msg),
         );
 
         let report = format!("{error:?}");
         assert!(!report.contains(&format!("{:?}", vec![0x10u8; 16])));
         assert!(!format!("{error}").contains("10101010"));
+        assert_eq!(error.kind(), ErrorKind::KernelError);
+        assert_eq!(error.message(), "permission denied");
+        assert_eq!(error.errno(), None);
 
-        let stored =
-            error.netlink_msg.as_ref().expect("request was not stored");
+        let stored = error.netlink_message().expect("request was not stored");
         let netlink_packet_core::NetlinkPayload::InnerMessage(genl_msg) =
             &stored.payload
         else {
@@ -140,5 +192,19 @@ mod tests {
         assert!(attributes.iter().any(|attribute| {
             matches!(attribute, MacsecSaAttribute::Salt(salt) if salt == &vec![0u8; 12])
         }));
+    }
+
+    #[test]
+    fn structured_error_accessors_are_available() {
+        let error = MacsecError::with_errno(
+            ErrorKind::KernelError,
+            "invalid argument",
+            Some(22),
+            None,
+        );
+        assert_eq!(error.kind(), ErrorKind::KernelError);
+        assert_eq!(error.message(), "invalid argument");
+        assert_eq!(error.errno(), Some(22));
+        assert!(error.netlink_message().is_none());
     }
 }
