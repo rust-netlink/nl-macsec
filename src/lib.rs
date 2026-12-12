@@ -15,7 +15,9 @@
 //! A desired state is applied with a single [MacsecHandle::apply] call:
 //!
 //! ```no_run
-//! use nl_macsec::{MacsecConfig, MacsecKey, MacsecKeyId, MacsecSaConfig};
+//! use nl_macsec::{
+//!     MacsecConfig, MacsecKey, MacsecKeyId, MacsecSaConfig, MacsecSaInstall,
+//! };
 //!
 //! async fn apply_config() -> Result<(), Box<dyn std::error::Error>> {
 //!     let (conn, handle, _) = nl_macsec::new_connection()?;
@@ -26,15 +28,20 @@
 //!
 //!     let mut config = MacsecConfig::new(3);
 //!     let mut sa = MacsecSaConfig::new(0);
-//!     sa.pn = Some(1);
-//!     sa.key = Some(MacsecKey::new(vec![0x81; 16]));
 //!     sa.key_id = Some(MacsecKeyId::new([0x01; 16]));
+//!     sa.install = Some(MacsecSaInstall::new(MacsecKey::new(vec![
+//!         0x81; 16
+//!     ])));
 //!     sa.active = Some(true);
 //!     config.tx_sa = Some(vec![sa]);
 //!     handle.apply(&config).await?;
 //!     Ok(())
 //! }
 //! ```
+//!
+//! Key material in [MacsecSaConfig::install] is only used when an SA is
+//! absent or its key ID changes. Reapplying the same configuration therefore
+//! emits no messages. Change the key ID when rotating key material.
 //!
 //! The list fields [MacsecConfig::tx_sa], [MacsecConfig::rx_sc] and
 //! [MacsecRxScConfig::sa_list] are left untouched when they are `None` and
@@ -61,7 +68,7 @@ pub use netlink_packet_macsec::{
     MacSecCipherId, MacSecOffload, MacSecValidate, MacsecAttribute, MacsecCmd,
     MacsecMessage, MacsecOffloadAttribute, MacsecRxScAttribute,
     MacsecRxScEntry, MacsecRxScStatsAttribute, MacsecSaAttribute,
-    MacsecSaEntry, MacsecSaStatsAttribute, MacsecSecyAttribute,
+    MacsecSaEntry, MacsecSaStatsAttribute, MacsecSalt, MacsecSecyAttribute,
     MacsecSecyStatsAttribute, MacsecTxScStatsAttribute,
 };
 #[doc(no_inline)]
@@ -74,8 +81,9 @@ pub use self::connection::new_connection;
 pub use self::{
     config::{
         MACSEC_SALT_LEN, MacsecConfig, MacsecRxScConfig, MacsecRxScState,
-        MacsecRxScStats, MacsecSaConfig, MacsecSaState, MacsecSaStats,
-        MacsecSecyState, MacsecSecyStats, MacsecState, MacsecTxScStats,
+        MacsecRxScStats, MacsecSaConfig, MacsecSaInstall, MacsecSaState,
+        MacsecSaStats, MacsecSecyState, MacsecSecyStats, MacsecState,
+        MacsecTxScStats,
     },
     connection::new_connection_with_socket,
     error::{ErrorKind, MacsecError},

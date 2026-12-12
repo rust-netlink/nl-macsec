@@ -16,7 +16,9 @@ A complete desired state is applied with a single `MacsecHandle::apply`
 call:
 
 ```rust,no_run
-use nl_macsec::{MacsecConfig, MacsecKey, MacsecKeyId, MacsecSaConfig};
+use nl_macsec::{
+    MacsecConfig, MacsecKey, MacsecKeyId, MacsecSaConfig, MacsecSaInstall,
+};
 
 async fn configure() -> Result<(), Box<dyn std::error::Error>> {
     let (conn, handle, _) = nl_macsec::new_connection()?;
@@ -27,15 +29,22 @@ async fn configure() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut config = MacsecConfig::new(3);
     let mut sa = MacsecSaConfig::new(0);
-    sa.pn = Some(1);
-    sa.key = Some(MacsecKey::new(vec![0x81; 16]));
     sa.key_id = Some(MacsecKeyId::new([0x01; 16]));
+    sa.install = Some(MacsecSaInstall::new(MacsecKey::new(vec![
+        0x81; 16
+    ])));
     sa.active = Some(true);
     config.tx_sa = Some(vec![sa]);
     handle.apply(&config).await?;
     Ok(())
 }
 ```
+
+`MacsecSaConfig::install` is only used when the SA is absent or its key ID
+differs from the current state. When the key ID matches, `install` is
+ignored, so reapplying the same configuration is a no-op. Change the key ID
+when rotating key material. The initial packet number is only used when an
+SA is added or replaced; `apply` never changes the PN of an existing SA.
 
 List fields are left untouched when they are `None` and are complete
 desired sets when they are `Some`. Set `tx_sa` or `rx_sc` to
