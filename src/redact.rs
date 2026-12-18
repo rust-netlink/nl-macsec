@@ -2,7 +2,7 @@
 
 //! Remove key material from messages attached to errors.
 
-use netlink_packet_core::{NetlinkMessage, NetlinkPayload};
+use netlink_packet_core::{ErrorMessage, NetlinkMessage, NetlinkPayload};
 use netlink_packet_generic::GenlMessage;
 use netlink_packet_macsec::{
     MacSecAttribute, MacSecKey, MacSecMessage, MacSecRxScAttribute,
@@ -18,10 +18,15 @@ pub(crate) fn redact_message(
             redact_attributes(&mut genl_msg.payload.attributes)
         }
         // Raw bytes of a request can not be redacted reliably.
-        NetlinkPayload::Error(err_msg) => err_msg.original_request.clear(),
+        NetlinkPayload::Error(err_msg) => redact_error_message(err_msg),
         NetlinkPayload::Overrun(bytes) => bytes.clear(),
         _ => (),
     }
+}
+
+/// Remove echoed request bytes from an error message.
+pub(crate) fn redact_error_message(err_msg: &mut ErrorMessage) {
+    err_msg.original_request.clear();
 }
 
 fn redact_attributes(attributes: &mut [MacSecAttribute]) {

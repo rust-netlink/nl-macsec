@@ -5,15 +5,15 @@ use std::{io, sync::Arc};
 use futures_util::{Stream, StreamExt, future::ready};
 use genetlink::{GenetlinkError, GenetlinkHandle};
 use netlink_packet_core::{
-    ErrorMessage, NLM_F_ACK, NLM_F_DUMP, NLM_F_REQUEST, NetlinkMessage,
-    NetlinkPayload,
+    NLM_F_ACK, NLM_F_DUMP, NLM_F_REQUEST, NetlinkMessage, NetlinkPayload,
 };
 use netlink_packet_generic::GenlMessage;
 use netlink_packet_macsec::{MacSecCmd, MacSecMessage, MacSecOffload};
+use netlink_proto::NetlinkProtoError;
 
 use crate::{
     NlMacSecConfig, NlMacSecError, NlMacSecErrorKind, NlMacSecState,
-    config::offload_update_message,
+    config::offload_update_message, error::errno_from_code,
 };
 
 #[derive(Clone, Debug)]
@@ -154,11 +154,16 @@ impl NlMacSecHandle {
 
         match self.handle.request(nl_msg.clone()).await {
             Ok(stream) => Ok(parse_nl_msg_stream(nl_msg, stream)),
-            Err(e) => Err(NlMacSecError::with_netlink_message(
-                NlMacSecErrorKind::NetlinkError,
-                format!("Netlink request failed: {e}"),
-                Some(nl_msg),
-            )),
+            Err(e) => {
+                let kind = kind_from_genetlink_error(&e);
+                let msg = format!("Netlink request failed: {e}");
+                Err(NlMacSecError::with_genetlink_error(
+                    kind,
+                    msg,
+                    e,
+                    Some(nl_msg),
+                ))
+            }
         }
     }
 
@@ -205,10 +210,8 @@ fn parse_nl_msg_stream(
                     // the request.
                     NetlinkPayload::Error(err) if err.is_ack() => None,
                     NetlinkPayload::Error(err) => {
-                        Some(Err(NlMacSecError::with_errno(
-                            NlMacSecErrorKind::KernelError,
-                            netlink_error_message(&err),
-                            Some(errno_from_code(err.code)),
+                        Some(Err(NlMacSecError::with_kernel_error(
+                            err,
                             Some((*nl_msg).clone()),
                         )))
                     }
@@ -237,7 +240,7 @@ fn parse_nl_msg_stream(
                     // could not be read, attach the request instead.
                     NetlinkPayload::Overrun(_) => {
                         Some(Err(NlMacSecError::with_netlink_message(
-                            NlMacSecErrorKind::Bug,
+                            NlMacSecErrorKind::IncompleteDump,
                             "Netlink message overrun, messages were lost",
                             Some((*nl_msg).clone()),
                         )))
@@ -252,23 +255,29 @@ fn parse_nl_msg_stream(
                     ))),
                 }
             }
-            Err(e) => Some(Err(NlMacSecError::with_netlink_message(
-                NlMacSecErrorKind::DecodeError,
-                format!("netlink decode error: {e}"),
-                Some((*nl_msg).clone()),
-            ))),
+            Err(e) => {
+                let kind = kind_from_genetlink_error(&e);
+                let msg = format!("Netlink stream error: {e}");
+                Some(Err(NlMacSecError::with_genetlink_error(
+                    kind,
+                    msg,
+                    e,
+                    Some((*nl_msg).clone()),
+                )))
+            }
         })
     })
 }
 
-/// Convert a kernel error code into a positive errno.
-fn errno_from_code(code: i32) -> i32 {
-    code.saturating_abs()
-}
-
-/// Describe a netlink error by its errno and extended ACK message.
-fn netlink_error_message(err: &ErrorMessage) -> String {
-    format!("Netlink error: {err}")
+/// Classify an asynchronous generic-netlink stream failure.
+fn kind_from_genetlink_error(err: &GenetlinkError) -> NlMacSecErrorKind {
+    match err {
+        GenetlinkError::DecodeError(_)
+        | GenetlinkError::ProtocolError(NetlinkProtoError::Decode(_)) => {
+            NlMacSecErrorKind::DecodeError
+        }
+        _ => NlMacSecErrorKind::NetlinkError,
+    }
 }
 
 /// Name the type of `payload` without rendering its content.
@@ -327,14 +336,18 @@ mod tests {
         )
     }
 
-    async fn parse_replies(
-        replies: Vec<NetlinkMsg>,
+    async fn parse_results(
+        replies: Vec<Result<NetlinkMsg, GenetlinkError>>,
     ) -> Vec<Result<MacSecMessage, NlMacSecError>> {
-        let replies: Vec<Result<NetlinkMsg, GenetlinkError>> =
-            replies.into_iter().map(Ok).collect();
         parse_nl_msg_stream(inner_message(), stream::iter(replies))
             .collect()
             .await
+    }
+
+    async fn parse_replies(
+        replies: Vec<NetlinkMsg>,
+    ) -> Vec<Result<MacSecMessage, NlMacSecError>> {
+        parse_results(replies.into_iter().map(Ok).collect()).await
     }
 
     #[tokio::test]
@@ -368,6 +381,30 @@ mod tests {
             "unexpected error message: {}",
             err.message()
         );
+        let source = std::error::Error::source(err)
+            .expect("kernel error should preserve its source");
+        assert!(source.downcast_ref::<ErrorMessage>().is_some());
+    }
+
+    #[tokio::test]
+    async fn kernel_error_source_is_redacted() {
+        let mut error_message = ErrorMessage::default();
+        error_message.code = -13;
+        error_message.original_request = vec![0xAA; 32];
+        let reply = NetlinkMessage::new(
+            NetlinkHeader::default(),
+            NetlinkPayload::Error(error_message),
+        );
+        let replies = parse_replies(vec![reply]).await;
+
+        let err = replies[0].as_ref().expect_err("expected an error");
+        let report = format!("{err:?}");
+        assert!(!report.contains(&format!("{:?}", vec![0xAAu8; 32])));
+        let source = std::error::Error::source(err).expect("kernel source");
+        let source = source
+            .downcast_ref::<ErrorMessage>()
+            .expect("ErrorMessage source");
+        assert!(source.original_request.is_empty());
     }
 
     #[tokio::test]
@@ -386,7 +423,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn overrun_is_reported() {
+    async fn overrun_is_reported_as_incomplete_dump() {
         let replies = parse_replies(vec![NetlinkMessage::new(
             NetlinkHeader::default(),
             NetlinkPayload::Overrun(Vec::new()),
@@ -395,6 +432,41 @@ mod tests {
 
         assert_eq!(replies.len(), 1);
         let err = replies[0].as_ref().expect_err("expected an error");
-        assert_eq!(err.kind(), NlMacSecErrorKind::Bug);
+        assert_eq!(err.kind(), NlMacSecErrorKind::IncompleteDump);
+        assert!(std::error::Error::source(err).is_none());
+    }
+
+    #[tokio::test]
+    async fn stream_decode_error_is_classified_and_exposed_as_source() {
+        let decode_err = netlink_packet_core::DecodeError::new(
+            netlink_packet_core::DecodeErrorKind::InvalidLength,
+            "bad payload",
+        );
+        let replies =
+            parse_results(vec![Err(GenetlinkError::DecodeError(decode_err))])
+                .await;
+
+        assert_eq!(replies.len(), 1);
+        let err = replies[0].as_ref().expect_err("expected an error");
+        assert_eq!(err.kind(), NlMacSecErrorKind::DecodeError);
+        assert!(err.message().contains("bad payload"));
+        let source = std::error::Error::source(err)
+            .expect("stream error should preserve its source");
+        assert!(source.downcast_ref::<GenetlinkError>().is_some());
+    }
+
+    #[tokio::test]
+    async fn stream_transport_error_is_not_decode_error() {
+        let replies = parse_results(vec![Err(GenetlinkError::ProtocolError(
+            NetlinkProtoError::ConnectionClosed,
+        ))])
+        .await;
+
+        assert_eq!(replies.len(), 1);
+        let err = replies[0].as_ref().expect_err("expected an error");
+        assert_eq!(err.kind(), NlMacSecErrorKind::NetlinkError);
+        let source = std::error::Error::source(err)
+            .expect("stream error should preserve its source");
+        assert!(source.downcast_ref::<GenetlinkError>().is_some());
     }
 }

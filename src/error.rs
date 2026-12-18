@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
-use netlink_packet_core::NetlinkMessage;
+use genetlink::GenetlinkError;
+use netlink_packet_core::{ErrorMessage, NetlinkMessage};
 use netlink_packet_generic::GenlMessage;
 use netlink_packet_macsec::MacSecMessage;
 
@@ -14,6 +15,9 @@ pub enum NlMacSecErrorKind {
     Bug,
     NetlinkError,
     DecodeError,
+    /// The netlink dump was incomplete because messages were lost; the
+    /// operation can be retried.
+    IncompleteDump,
     /// Invalid input from the caller, e.g. missing required property.
     InvalidInput,
     /// The kernel denied the request, e.g. a duplicate SA.
@@ -31,6 +35,7 @@ impl std::fmt::Display for NlMacSecErrorKind {
                 Self::Bug => "bug",
                 Self::NetlinkError => "netlink_error",
                 Self::DecodeError => "decode_error",
+                Self::IncompleteDump => "incomplete_dump",
                 Self::InvalidInput => "invalid_input",
                 Self::KernelError => "kernel_error",
                 Self::NotFound => "not_found",
@@ -42,15 +47,18 @@ impl std::fmt::Display for NlMacSecErrorKind {
 /// An error reported by the MACsec netlink layer.
 ///
 /// The fields are private so the error can gain structured context without
-/// breaking callers. Key material in the attached netlink request is
-/// redacted before the error is constructed.
-#[derive(Clone, Eq, PartialEq, Debug)]
+/// breaking callers. Key material in the attached netlink request and in
+/// embedded error messages is redacted before the error is constructed. Use
+/// [`std::error::Error::source`] to inspect the underlying netlink failure
+/// when one is available.
+#[derive(Debug)]
 #[non_exhaustive]
 pub struct NlMacSecError {
     kind: NlMacSecErrorKind,
     msg: String,
     errno: Option<i32>,
-    netlink_msg: Option<NetlinkMessage<GenlMessage<MacSecMessage>>>,
+    netlink_msg: Option<Box<NetlinkMessage<GenlMessage<MacSecMessage>>>>,
+    source: Option<Box<dyn std::error::Error + Send + Sync>>,
 }
 
 impl std::fmt::Display for NlMacSecError {
@@ -59,7 +67,13 @@ impl std::fmt::Display for NlMacSecError {
     }
 }
 
-impl std::error::Error for NlMacSecError {}
+impl std::error::Error for NlMacSecError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.source
+            .as_deref()
+            .map(|err| err as &(dyn std::error::Error + 'static))
+    }
+}
 
 impl NlMacSecError {
     /// Create a new [NlMacSecError] without an attached netlink request.
@@ -69,6 +83,7 @@ impl NlMacSecError {
             msg: msg.into(),
             errno: None,
             netlink_msg: None,
+            source: None,
         }
     }
 
@@ -82,10 +97,8 @@ impl NlMacSecError {
             kind,
             msg: msg.into(),
             errno: None,
-            netlink_msg: netlink_msg.map(|mut netlink_msg| {
-                crate::redact::redact_message(&mut netlink_msg);
-                netlink_msg
-            }),
+            netlink_msg: redact_netlink_message(netlink_msg),
+            source: None,
         }
     }
 
@@ -100,10 +113,44 @@ impl NlMacSecError {
             kind,
             msg: msg.into(),
             errno,
-            netlink_msg: netlink_msg.map(|mut netlink_msg| {
-                crate::redact::redact_message(&mut netlink_msg);
-                netlink_msg
-            }),
+            netlink_msg: redact_netlink_message(netlink_msg),
+            source: None,
+        }
+    }
+
+    /// Create an error retaining an underlying generic-netlink failure.
+    pub(crate) fn with_genetlink_error(
+        kind: NlMacSecErrorKind,
+        msg: impl Into<String>,
+        mut source: GenetlinkError,
+        netlink_msg: Option<NetlinkMessage<GenlMessage<MacSecMessage>>>,
+    ) -> Self {
+        if let GenetlinkError::NetlinkError(err_msg) = &mut source {
+            crate::redact::redact_error_message(err_msg);
+        }
+        Self {
+            kind,
+            msg: msg.into(),
+            errno: None,
+            netlink_msg: redact_netlink_message(netlink_msg),
+            source: Some(Box::new(source)),
+        }
+    }
+
+    /// Create an error retaining the kernel `ErrorMessage` as its source.
+    pub(crate) fn with_kernel_error(
+        mut err: ErrorMessage,
+        netlink_msg: Option<NetlinkMessage<GenlMessage<MacSecMessage>>>,
+    ) -> Self {
+        let errno = errno_from_code(err.code);
+        let msg = format!("Netlink error: {err}");
+        crate::redact::redact_error_message(&mut err);
+        Self {
+            kind: NlMacSecErrorKind::KernelError,
+            msg,
+            errno: Some(errno),
+            netlink_msg: redact_netlink_message(netlink_msg),
+            source: Some(Box::new(err)),
         }
     }
 
@@ -126,8 +173,22 @@ impl NlMacSecError {
     pub fn netlink_message(
         &self,
     ) -> Option<&NetlinkMessage<GenlMessage<MacSecMessage>>> {
-        self.netlink_msg.as_ref()
+        self.netlink_msg.as_deref()
     }
+}
+
+fn redact_netlink_message(
+    mut netlink_msg: Option<NetlinkMessage<GenlMessage<MacSecMessage>>>,
+) -> Option<Box<NetlinkMessage<GenlMessage<MacSecMessage>>>> {
+    if let Some(msg) = &mut netlink_msg {
+        crate::redact::redact_message(msg);
+    }
+    netlink_msg.map(Box::new)
+}
+
+/// Convert a kernel error code into a positive errno.
+pub(crate) fn errno_from_code(code: i32) -> i32 {
+    code.saturating_abs()
 }
 
 #[cfg(test)]
@@ -209,5 +270,31 @@ mod tests {
         assert_eq!(error.message(), "invalid argument");
         assert_eq!(error.errno(), Some(22));
         assert!(error.netlink_message().is_none());
+        assert!(std::error::Error::source(&error).is_none());
+    }
+
+    #[test]
+    fn genetlink_error_source_is_redacted() {
+        let mut err_msg = ErrorMessage::default();
+        err_msg.code = -22;
+        err_msg.original_request = vec![0xCC; 32];
+        let error = NlMacSecError::with_genetlink_error(
+            NlMacSecErrorKind::NetlinkError,
+            "request failed",
+            GenetlinkError::NetlinkError(err_msg),
+            None,
+        );
+
+        let report = format!("{error:?}");
+        assert!(!report.contains(&format!("{:?}", vec![0xCCu8; 32])));
+        let source = std::error::Error::source(&error).expect("source");
+        let source = source
+            .downcast_ref::<GenetlinkError>()
+            .expect("GenetlinkError source");
+        if let GenetlinkError::NetlinkError(err_msg) = source {
+            assert!(err_msg.original_request.is_empty());
+        } else {
+            panic!("unexpected source: {source:?}");
+        }
     }
 }
