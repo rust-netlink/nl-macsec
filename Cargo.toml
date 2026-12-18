@@ -1,6 +1,6 @@
 [package]
 name = "nl-macsec"
-version = "0.2.2"
+version = "1.0.0-rc1"
 authors = ["Gris Ge <cnfourt@gmail.com>"]
 edition = "2024"
 rust-version = "1.89"

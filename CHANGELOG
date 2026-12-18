@@ -1,4 +1,55 @@
 # Changelog
+## [1.0.0-rc1] - 2026-12-18
+### Breaking changes
+ - API break: adopt `netlink-packet-core` 1.0.0,
+   `netlink-packet-macsec` 1.0.0-rc2, `genetlink` and
+   `netlink-packet-generic` 1.0.0-rc3, `netlink-proto` 1.0.0-rc4, and
+   `netlink-sys` 1.0.0-rc3. Check their release notes for upstream 1.0 API
+   changes. (036ac0b, 4993f78, cd98f7b)
+ - API break: re-export upstream crates as modules instead of individual
+   root-level types, and rename the `smol_socket` feature to
+   `async_io_socket`. (cd98f7b, 30ae8d1)
+ - API break: prefix exported data types with `NlMacSec`, including
+   `NlMacSecHandle`, `NlMacSecError`, `NlMacSecState`, and
+   `NlMacSecConfig`. (4897b68)
+ - API break: separate parsed `NlMacSecState` from desired
+   `NlMacSecConfig`, and return `NotFound` when applying to a missing SecY.
+   (c870052)
+ - API break: model SA installation with `NlMacSecSaInstall`, a fixed-size
+   `NlMacSecSaKeyId`, and key-ID-based rotation; remove `PartialEq`/`Eq`
+   from types containing key material. (ed78742, 2ee1381, 4897b68, 95424ea)
+ - API break: move offload out of `NlMacSecConfig` into
+   `NlMacSecHandle::set_offload()`. (9bbb781)
+ - API break: make `NlMacSecError` opaque, remove `Clone`, `PartialEq`, and
+   `Eq`, and expose structured accessors and error sources.
+   (272c072, 3872da5)
+ - API break: return an opaque `NlMacSecMessageStream` and `io::Error` from
+   connection constructors. (d625d2e)
+ - API break: replace eager `get()` and `apply()` calls with named request
+   objects executed through `.execute()`. (5963ed8)
+
+### New features
+ - Add raw `NlMacSecHandle::request()` access and named dump, get, and apply
+   requests, including userspace `match_ifindex()` filtering. (5963ed8)
+ - Add redacted `NlMacSecPlan` previews and `NlMacSecApplyReport` execution
+   reports, including partial reports on failure. (dc5d41b)
+ - Add idempotent apply, `NlMacSecConfig::from_state()`, and explicit SA
+   rotation by changing the key ID. (2ee1381, 95424ea)
+ - Make handle operations take `&self` and expose MACsec family-cache
+   invalidation. (7739b18)
+
+### Bug fixes
+ - Redact key material from debug output and errors, and zeroize SA keys,
+   salts, echoed requests, and overrun buffers. (ed78742, 4897b68, d791de3)
+ - Recognize `MACSEC_DEFAULT_CIPHER_ID` as GCM-AES-128 for parsing and key
+   length validation. (8315d70)
+ - Report `NLM_F_DUMP_INTR` and netlink overruns as incomplete dumps, and
+   classify asynchronous stream failures accurately. (80a535d, 3872da5)
+ - Validate SA key material only when installing or replacing an SA, so an
+   idempotent reapply can ignore placeholder install material. (70ece95)
+ - Gate socket-dependent doctests so `cargo test --no-default-features`
+   passes. (f0d931c)
+
 ## [0.2.2] - 2026-11-04
 ### Breaking changes
  - N/A
