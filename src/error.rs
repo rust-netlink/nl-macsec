@@ -17,8 +17,8 @@ pub enum NlMacSecErrorKind {
     Bug,
     NetlinkError,
     DecodeError,
-    /// The netlink dump was incomplete because messages were lost; the
-    /// operation can be retried.
+    /// The netlink dump was incomplete because messages were lost or the
+    /// dump was inconsistent; the operation can be retried.
     IncompleteDump,
     /// Invalid input from the caller, e.g. missing required property.
     InvalidInput,

@@ -9,7 +9,8 @@ use futures_util::{
 };
 use genetlink::{GenetlinkError, GenetlinkHandle};
 use netlink_packet_core::{
-    NLM_F_ACK, NLM_F_DUMP, NLM_F_REQUEST, NetlinkMessage, NetlinkPayload,
+    NLM_F_ACK, NLM_F_DUMP, NLM_F_DUMP_INTR, NLM_F_REQUEST, NetlinkMessage,
+    NetlinkPayload,
 };
 use netlink_packet_generic::{GenlFamily, GenlMessage};
 use netlink_packet_macsec::{MacSecCmd, MacSecMessage, MacSecOffload};
@@ -392,6 +393,15 @@ fn parse_nl_msg_stream(
         ready(match reply {
             Ok(reply_msg) => {
                 let (header, payload) = reply_msg.into_parts();
+                if header.flags & NLM_F_DUMP_INTR != 0 {
+                    return ready(Some(Err(
+                        NlMacSecError::with_netlink_message(
+                            NlMacSecErrorKind::IncompleteDump,
+                            "Netlink dump was interrupted or inconsistent",
+                            Some((*nl_msg).clone()),
+                        ),
+                    )));
+                }
                 match payload {
                     NetlinkPayload::InnerMessage(genl_msg) => {
                         let (_genl_hdr, macsec_msg, _family_id) =
@@ -628,6 +638,18 @@ mod tests {
         let err = replies[0].as_ref().expect_err("expected an error");
         assert_eq!(err.kind(), NlMacSecErrorKind::IncompleteDump);
         assert!(std::error::Error::source(err).is_none());
+    }
+
+    #[tokio::test]
+    async fn interrupted_dump_is_reported_as_incomplete_dump() {
+        let mut reply = inner_message();
+        reply.header.flags |= netlink_packet_core::NLM_F_DUMP_INTR;
+
+        let replies = parse_replies(vec![reply]).await;
+
+        assert_eq!(replies.len(), 1);
+        let err = replies[0].as_ref().expect_err("expected an error");
+        assert_eq!(err.kind(), NlMacSecErrorKind::IncompleteDump);
     }
 
     #[test]
