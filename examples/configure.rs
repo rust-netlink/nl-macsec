@@ -3,15 +3,16 @@
 use std::error::Error;
 
 use nl_macsec::{
-    MacsecConfig, MacsecKey, MacsecKeyId, MacsecRxScConfig, MacsecSaConfig,
-    MacsecSaInstall, new_connection,
+    NlMacSecConfig, NlMacSecRxScConfig, NlMacSecSaConfig, NlMacSecSaInstall,
+    NlMacSecSaKey, NlMacSecSaKeyId, new_connection,
 };
 
-fn sa(an: u8, key: u8) -> MacsecSaConfig {
-    let mut sa = MacsecSaConfig::new(an);
-    sa.key_id = Some(MacsecKeyId::new([key; 16]));
-    sa.install =
-        Some(MacsecSaInstall::new(MacsecKey::new(vec![key; 16])).initial_pn(1));
+fn sa(an: u8, key: u8) -> NlMacSecSaConfig {
+    let mut sa = NlMacSecSaConfig::new(an);
+    sa.key_id = Some(NlMacSecSaKeyId::new([key; 16]));
+    sa.install = Some(
+        NlMacSecSaInstall::new(NlMacSecSaKey::new(vec![key; 16])).initial_pn(1),
+    );
     sa.active = Some(true);
     sa
 }
@@ -32,10 +33,10 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let (conn, handle, _) = new_connection()?;
     tokio::spawn(conn);
 
-    let mut config = MacsecConfig::new(ifindex);
+    let mut config = NlMacSecConfig::new(ifindex);
     config.tx_sa = Some(vec![sa(0, 0x81)]);
 
-    let mut rx_sc = MacsecRxScConfig::new(sci);
+    let mut rx_sc = NlMacSecRxScConfig::new(sci);
     rx_sc.active = Some(true);
     rx_sc.sa_list = Some(vec![sa(0, 0x82)]);
     config.rx_sc = Some(vec![rx_sc]);

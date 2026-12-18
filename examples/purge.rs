@@ -2,7 +2,7 @@
 
 use std::error::Error;
 
-use nl_macsec::{MacsecConfig, new_connection};
+use nl_macsec::{NlMacSecConfig, new_connection};
 
 async fn run() -> Result<(), Box<dyn Error>> {
     let ifindex: u32 = std::env::args()
@@ -13,7 +13,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let (conn, handle, _) = new_connection()?;
     tokio::spawn(conn);
 
-    let mut config = MacsecConfig::new(ifindex);
+    let mut config = NlMacSecConfig::new(ifindex);
     config.tx_sa = Some(Vec::new());
     config.rx_sc = Some(Vec::new());
 

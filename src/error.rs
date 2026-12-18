@@ -4,13 +4,13 @@ use netlink_packet_core::NetlinkMessage;
 use netlink_packet_generic::GenlMessage;
 use netlink_packet_macsec::MacSecMessage;
 
-/// Kind of a [MacsecError].
+/// Kind of a [NlMacSecError].
 ///
 /// This enum is `#[non_exhaustive]`, a `match` on it needs a wildcard arm.
 /// Otherwise every new error kind would break the code of every user.
 #[derive(Clone, Copy, Eq, PartialEq, Debug)]
 #[non_exhaustive]
-pub enum ErrorKind {
+pub enum NlMacSecErrorKind {
     Bug,
     NetlinkError,
     DecodeError,
@@ -22,7 +22,7 @@ pub enum ErrorKind {
     NotFound,
 }
 
-impl std::fmt::Display for ErrorKind {
+impl std::fmt::Display for NlMacSecErrorKind {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
@@ -46,24 +46,24 @@ impl std::fmt::Display for ErrorKind {
 /// redacted before the error is constructed.
 #[derive(Clone, Eq, PartialEq, Debug)]
 #[non_exhaustive]
-pub struct MacsecError {
-    kind: ErrorKind,
+pub struct NlMacSecError {
+    kind: NlMacSecErrorKind,
     msg: String,
     errno: Option<i32>,
     netlink_msg: Option<NetlinkMessage<GenlMessage<MacSecMessage>>>,
 }
 
-impl std::fmt::Display for MacsecError {
+impl std::fmt::Display for NlMacSecError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}: {}", self.kind, self.msg)
     }
 }
 
-impl std::error::Error for MacsecError {}
+impl std::error::Error for NlMacSecError {}
 
-impl MacsecError {
-    /// Create a new [MacsecError] without an attached netlink request.
-    pub fn new(kind: ErrorKind, msg: impl Into<String>) -> Self {
+impl NlMacSecError {
+    /// Create a new [NlMacSecError] without an attached netlink request.
+    pub fn new(kind: NlMacSecErrorKind, msg: impl Into<String>) -> Self {
         Self {
             kind,
             msg: msg.into(),
@@ -74,7 +74,7 @@ impl MacsecError {
 
     /// Create an error and attach a redacted copy of the netlink request.
     pub(crate) fn with_netlink_message(
-        kind: ErrorKind,
+        kind: NlMacSecErrorKind,
         msg: impl Into<String>,
         netlink_msg: Option<NetlinkMessage<GenlMessage<MacSecMessage>>>,
     ) -> Self {
@@ -91,7 +91,7 @@ impl MacsecError {
 
     /// Create a kernel error with a positive errno.
     pub(crate) fn with_errno(
-        kind: ErrorKind,
+        kind: NlMacSecErrorKind,
         msg: impl Into<String>,
         errno: Option<i32>,
         netlink_msg: Option<NetlinkMessage<GenlMessage<MacSecMessage>>>,
@@ -108,7 +108,7 @@ impl MacsecError {
     }
 
     /// Return the kind of this error.
-    pub fn kind(&self) -> ErrorKind {
+    pub fn kind(&self) -> NlMacSecErrorKind {
         self.kind
     }
 
@@ -162,8 +162,8 @@ mod tests {
             MacSecMessage::parse_with_param(&NLMON_ADD_TXSA[4..], header)
                 .unwrap();
         let nl_msg = NetlinkMessage::from(GenlMessage::from_payload(message));
-        let error = MacsecError::with_netlink_message(
-            ErrorKind::KernelError,
+        let error = NlMacSecError::with_netlink_message(
+            NlMacSecErrorKind::KernelError,
             "permission denied",
             Some(nl_msg),
         );
@@ -171,7 +171,7 @@ mod tests {
         let report = format!("{error:?}");
         assert!(!report.contains(&format!("{:?}", vec![0x10u8; 16])));
         assert!(!format!("{error}").contains("10101010"));
-        assert_eq!(error.kind(), ErrorKind::KernelError);
+        assert_eq!(error.kind(), NlMacSecErrorKind::KernelError);
         assert_eq!(error.message(), "permission denied");
         assert_eq!(error.errno(), None);
 
@@ -199,13 +199,13 @@ mod tests {
 
     #[test]
     fn structured_error_accessors_are_available() {
-        let error = MacsecError::with_errno(
-            ErrorKind::KernelError,
+        let error = NlMacSecError::with_errno(
+            NlMacSecErrorKind::KernelError,
             "invalid argument",
             Some(22),
             None,
         );
-        assert_eq!(error.kind(), ErrorKind::KernelError);
+        assert_eq!(error.kind(), NlMacSecErrorKind::KernelError);
         assert_eq!(error.message(), "invalid argument");
         assert_eq!(error.errno(), Some(22));
         assert!(error.netlink_message().is_none());

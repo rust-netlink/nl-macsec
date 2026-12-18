@@ -3,15 +3,16 @@
 use std::error::Error;
 
 use nl_macsec::{
-    MacSecOffload, MacsecConfig, MacsecKey, MacsecKeyId, MacsecRxScConfig,
-    MacsecSaConfig, MacsecSaInstall, new_connection,
+    MacSecOffload, NlMacSecConfig, NlMacSecRxScConfig, NlMacSecSaConfig,
+    NlMacSecSaInstall, NlMacSecSaKey, NlMacSecSaKeyId, new_connection,
 };
 
-fn sa(an: u8, key: u8) -> MacsecSaConfig {
-    let mut sa = MacsecSaConfig::new(an);
-    sa.key_id = Some(MacsecKeyId::new([key; 16]));
-    sa.install =
-        Some(MacsecSaInstall::new(MacsecKey::new(vec![key; 16])).initial_pn(1));
+fn sa(an: u8, key: u8) -> NlMacSecSaConfig {
+    let mut sa = NlMacSecSaConfig::new(an);
+    sa.key_id = Some(NlMacSecSaKeyId::new([key; 16]));
+    sa.install = Some(
+        NlMacSecSaInstall::new(NlMacSecSaKey::new(vec![key; 16])).initial_pn(1),
+    );
     sa.active = Some(true);
     sa
 }
@@ -48,11 +49,11 @@ async fn run() -> Result<(), Box<dyn Error>> {
         println!("set offload mode to {offload:?}");
     }
 
-    let mut config = MacsecConfig::new(ifindex);
+    let mut config = NlMacSecConfig::new(ifindex);
     config.tx_sa =
         Some(vec![sa(0, 0x81), sa(1, 0x82), sa(2, 0x83), sa(3, 0x84)]);
 
-    let mut rx_sc = MacsecRxScConfig::new(sci);
+    let mut rx_sc = NlMacSecRxScConfig::new(sci);
     rx_sc.active = Some(true);
     rx_sc.sa_list =
         Some(vec![sa(0, 0x91), sa(1, 0x92), sa(2, 0x93), sa(3, 0x94)]);

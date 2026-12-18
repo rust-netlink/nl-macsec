@@ -9,15 +9,16 @@ the `macsec` generic netlink family, as the `ip macsec` command of
 does. The MACsec netdevice itself is created through rtnetlink, for example
 with the `rtnetlink` crate.
 
-`MacsecHandle::get_all` returns a parsed `MacsecState` for each MACsec
-SecY. Filter the vector by `MacsecState::ifindex` when needed.
+`NlMacSecHandle::get_all` returns a parsed `NlMacSecState` for each MACsec
+SecY. Filter the vector by `NlMacSecState::ifindex` when needed.
 
-A complete desired state is applied with a single `MacsecHandle::apply`
+A complete desired state is applied with a single `NlMacSecHandle::apply`
 call:
 
 ```rust,no_run
 use nl_macsec::{
-    MacsecConfig, MacsecKey, MacsecKeyId, MacsecSaConfig, MacsecSaInstall,
+    NlMacSecConfig, NlMacSecSaConfig, NlMacSecSaInstall, NlMacSecSaKey,
+    NlMacSecSaKeyId,
 };
 
 async fn configure() -> Result<(), Box<dyn std::error::Error>> {
@@ -27,10 +28,10 @@ async fn configure() -> Result<(), Box<dyn std::error::Error>> {
     let current = handle.get_all().await?;
     println!("{current:?}");
 
-    let mut config = MacsecConfig::new(3);
-    let mut sa = MacsecSaConfig::new(0);
-    sa.key_id = Some(MacsecKeyId::new([0x01; 16]));
-    sa.install = Some(MacsecSaInstall::new(MacsecKey::new(vec![
+    let mut config = NlMacSecConfig::new(3);
+    let mut sa = NlMacSecSaConfig::new(0);
+    sa.key_id = Some(NlMacSecSaKeyId::new([0x01; 16]));
+    sa.install = Some(NlMacSecSaInstall::new(NlMacSecSaKey::new(vec![
         0x81; 16
     ])));
     sa.active = Some(true);
@@ -40,7 +41,7 @@ async fn configure() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-`MacsecSaConfig::install` is only used when the SA is absent or its key ID
+`NlMacSecSaConfig::install` is only used when the SA is absent or its key ID
 differs from the current state. When the key ID matches, `install` is
 ignored, so reapplying the same configuration is a no-op. Change the key ID
 when rotating key material. The initial packet number is only used when an
@@ -51,13 +52,13 @@ desired sets when they are `Some`. Set `tx_sa` or `rx_sc` to
 `Some(Vec::new())` to remove all of them:
 
 ```rust,no_run
-use nl_macsec::MacsecConfig;
+use nl_macsec::NlMacSecConfig;
 
 async fn delete() -> Result<(), Box<dyn std::error::Error>> {
     let (conn, handle, _) = nl_macsec::new_connection()?;
     tokio::spawn(conn);
 
-    let mut config = MacsecConfig::new(3);
+    let mut config = NlMacSecConfig::new(3);
     config.tx_sa = Some(Vec::new());
     config.rx_sc = Some(Vec::new());
     handle.apply(&config).await?;
@@ -68,9 +69,9 @@ async fn delete() -> Result<(), Box<dyn std::error::Error>> {
 An RX SC is kept when it is still listed; set its `sa_list` to
 `Some(Vec::new())` to delete all its SAs without deleting the SC.
 
-The offload mode is not part of `MacsecConfig` and is not reconciled by
+The offload mode is not part of `NlMacSecConfig` and is not reconciled by
 `apply`. Change it separately with
-`MacsecHandle::set_offload(ifindex, offload).await`; the kernel requires the
+`NlMacSecHandle::set_offload(ifindex, offload).await`; the kernel requires the
 interface to be down with no configured TX SAs or RX SCs.
 
 ## Examples

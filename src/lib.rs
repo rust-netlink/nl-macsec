@@ -9,14 +9,15 @@
 //! with the `rtnetlink` crate. This crate only manages the SecY state
 //! exposed by the `macsec` generic netlink family.
 //!
-//! [MacsecHandle::get_all] returns the parsed [MacsecState] of every SecY.
-//! Filter the returned vector by [MacsecState::ifindex] when needed.
+//! [NlMacSecHandle::get_all] returns the parsed [NlMacSecState] of every SecY.
+//! Filter the returned vector by [NlMacSecState::ifindex] when needed.
 //!
-//! A desired state is applied with a single [MacsecHandle::apply] call:
+//! A desired state is applied with a single [NlMacSecHandle::apply] call:
 //!
 //! ```no_run
 //! use nl_macsec::{
-//!     MacsecConfig, MacsecKey, MacsecKeyId, MacsecSaConfig, MacsecSaInstall,
+//!     NlMacSecConfig, NlMacSecSaConfig, NlMacSecSaInstall, NlMacSecSaKey,
+//!     NlMacSecSaKeyId,
 //! };
 //!
 //! async fn apply_config() -> Result<(), Box<dyn std::error::Error>> {
@@ -26,10 +27,10 @@
 //!     let current = handle.get_all().await?;
 //!     println!("{current:?}");
 //!
-//!     let mut config = MacsecConfig::new(3);
-//!     let mut sa = MacsecSaConfig::new(0);
-//!     sa.key_id = Some(MacsecKeyId::new([0x01; 16]));
-//!     sa.install = Some(MacsecSaInstall::new(MacsecKey::new(vec![
+//!     let mut config = NlMacSecConfig::new(3);
+//!     let mut sa = NlMacSecSaConfig::new(0);
+//!     sa.key_id = Some(NlMacSecSaKeyId::new([0x01; 16]));
+//!     sa.install = Some(NlMacSecSaInstall::new(NlMacSecSaKey::new(vec![
 //!         0x81; 16
 //!     ])));
 //!     sa.active = Some(true);
@@ -39,18 +40,18 @@
 //! }
 //! ```
 //!
-//! Key material in [MacsecSaConfig::install] is only used when an SA is
+//! Key material in [NlMacSecSaConfig::install] is only used when an SA is
 //! absent or its key ID changes. Reapplying the same configuration therefore
 //! emits no messages. Change the key ID when rotating key material.
 //!
-//! The list fields [MacsecConfig::tx_sa], [MacsecConfig::rx_sc] and
-//! [MacsecRxScConfig::sa_list] are left untouched when they are `None` and
+//! The list fields [NlMacSecConfig::tx_sa], [NlMacSecConfig::rx_sc] and
+//! [NlMacSecRxScConfig::sa_list] are left untouched when they are `None` and
 //! describe the complete desired set when they are `Some`.
 //! `Some(Vec::new())` removes all entries of that list.
 //!
-//! The offload mode is not part of [MacsecConfig] and is not reconciled by
-//! [MacsecHandle::apply]. Change it separately with
-//! [MacsecHandle::set_offload].
+//! The offload mode is not part of [NlMacSecConfig] and is not reconciled by
+//! [NlMacSecHandle::apply]. Change it separately with
+//! [NlMacSecHandle::set_offload].
 
 mod config;
 mod connection;
@@ -82,15 +83,15 @@ pub use netlink_sys::SocketAddr;
 pub use self::connection::new_connection;
 pub use self::{
     config::{
-        MACSEC_SALT_LEN, MacsecConfig, MacsecRxScConfig, MacsecRxScState,
-        MacsecRxScStats, MacsecSaConfig, MacsecSaInstall, MacsecSaState,
-        MacsecSaStats, MacsecSecyState, MacsecSecyStats, MacsecState,
-        MacsecTxScStats,
+        MACSEC_SALT_LEN, NlMacSecConfig, NlMacSecRxScConfig, NlMacSecRxScState,
+        NlMacSecRxScStats, NlMacSecSaConfig, NlMacSecSaInstall,
+        NlMacSecSaState, NlMacSecSaStats, NlMacSecSecyState, NlMacSecSecyStats,
+        NlMacSecState, NlMacSecTxScStats,
     },
     connection::new_connection_with_socket,
-    error::{ErrorKind, MacsecError},
-    handle::MacsecHandle,
-    key::{MacsecKey, MacsecKeyId},
+    error::{NlMacSecError, NlMacSecErrorKind},
+    handle::NlMacSecHandle,
+    key::{NlMacSecSaKey, NlMacSecSaKeyId},
 };
 
 // Compile the examples of the README as doc tests.

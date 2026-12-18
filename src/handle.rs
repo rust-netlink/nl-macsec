@@ -12,16 +12,16 @@ use netlink_packet_generic::GenlMessage;
 use netlink_packet_macsec::{MacSecCmd, MacSecMessage, MacSecOffload};
 
 use crate::{
-    ErrorKind, MacsecConfig, MacsecError, MacsecState,
+    NlMacSecConfig, NlMacSecError, NlMacSecErrorKind, NlMacSecState,
     config::offload_update_message,
 };
 
 #[derive(Clone, Debug)]
-pub struct MacsecHandle {
+pub struct NlMacSecHandle {
     handle: GenetlinkHandle,
 }
 
-impl MacsecHandle {
+impl NlMacSecHandle {
     pub(crate) fn new(handle: GenetlinkHandle) -> Self {
         Self { handle }
     }
@@ -37,14 +37,14 @@ impl MacsecHandle {
     }
 
     /// Dump all MACsec SecYs of the current network namespace.
-    pub async fn get_all(&self) -> Result<Vec<MacsecState>, MacsecError> {
+    pub async fn get_all(&self) -> Result<Vec<NlMacSecState>, NlMacSecError> {
         let message = MacSecMessage::new(MacSecCmd::GetTxSc);
         let mut stream =
             self.request(NLM_F_REQUEST | NLM_F_DUMP, message).await?;
 
         let mut secys = Vec::new();
         while let Some(reply) = stream.next().await {
-            secys.push(MacsecState::try_from(reply?)?);
+            secys.push(NlMacSecState::try_from(reply?)?);
         }
         Ok(secys)
     }
@@ -53,7 +53,7 @@ impl MacsecHandle {
     pub async fn get(
         &self,
         ifindex: u32,
-    ) -> Result<Option<MacsecState>, MacsecError> {
+    ) -> Result<Option<NlMacSecState>, NlMacSecError> {
         Ok(self
             .get_all()
             .await?
@@ -69,30 +69,30 @@ impl MacsecHandle {
     /// MACsec netdevice properties (`sci`, cipher suite, ICV length,
     /// encryption, ...) are configured through rtnetlink when the netdevice
     /// is created and are read-only here. The offload mode is changed
-    /// separately with [MacsecHandle::set_offload].
+    /// separately with [NlMacSecHandle::set_offload].
     ///
-    /// List fields ([MacsecConfig::tx_sa], [MacsecConfig::rx_sc] and
-    /// [crate::MacsecRxScConfig::sa_list]) are complete desired sets when
+    /// List fields ([NlMacSecConfig::tx_sa], [NlMacSecConfig::rx_sc] and
+    /// [crate::NlMacSecRxScConfig::sa_list]) are complete desired sets when
     /// they are `Some`: entries present in the kernel but missing from the
     /// list are deleted, and `Some(Vec::new())` deletes all entries. `None`
     /// leaves the current entries untouched.
     ///
     /// Creating a new SA requires its key and key ID through
-    /// [crate::MacsecSaConfig::install]. Because the kernel never reports
+    /// [crate::NlMacSecSaConfig::install]. Because the kernel never reports
     /// keys, a matching key ID means the key material is already installed:
     /// `install` is then ignored, which makes reapplying the same
     /// configuration a no-op. Change the key ID when rotating key material.
     ///
-    /// The initial packet number in [crate::MacsecSaInstall] is only used
+    /// The initial packet number in [crate::NlMacSecSaInstall] is only used
     /// when an SA is created or replaced. `apply` never changes the PN of an
     /// existing SA.
     ///
     /// Applying a configuration for an ifindex which does not exist, or
-    /// which is not a MACsec SecY, returns [ErrorKind::NotFound].
+    /// which is not a MACsec SecY, returns [NlMacSecErrorKind::NotFound].
     pub async fn apply(
         &self,
-        config: &MacsecConfig,
-    ) -> Result<(), MacsecError> {
+        config: &NlMacSecConfig,
+    ) -> Result<(), NlMacSecError> {
         let current = self.get_required(config.ifindex).await?;
         let messages = config.to_messages(&current)?;
         for message in messages {
@@ -104,22 +104,23 @@ impl MacsecHandle {
 
     /// Change the MACsec offload mode of the SecY with `ifindex`.
     ///
-    /// The offload mode is not part of [MacsecConfig] and is never changed
-    /// by [MacsecHandle::apply]. The kernel only permits changing it while
+    /// The offload mode is not part of [NlMacSecConfig] and is never changed
+    /// by [NlMacSecHandle::apply]. The kernel only permits changing it while
     /// the MACsec interface is down and has no configured TX SAs or RX SCs.
-    /// Existing TX SAs or RX SCs are rejected with [ErrorKind::InvalidInput];
-    /// link state is enforced by the kernel, which returns `EBUSY` when the
-    /// interface is up.
+    /// Existing TX SAs or RX SCs are rejected with
+    /// [NlMacSecErrorKind::InvalidInput]; link state is enforced by the kernel,
+    /// which returns `EBUSY` when the interface is up.
     ///
     /// Setting the current offload mode is a no-op. An unsupported mode
     /// returns the kernel error (`EOPNOTSUPP`).
     ///
-    /// Returns [ErrorKind::NotFound] when `ifindex` is not a MACsec SecY.
+    /// Returns [NlMacSecErrorKind::NotFound] when `ifindex` is not a MACsec
+    /// SecY.
     pub async fn set_offload(
         &self,
         ifindex: u32,
         offload: MacSecOffload,
-    ) -> Result<(), MacsecError> {
+    ) -> Result<(), NlMacSecError> {
         let current = self.get_required(ifindex).await?;
         let Some(message) = offload_update_message(&current, offload)? else {
             return Ok(());
@@ -130,10 +131,10 @@ impl MacsecHandle {
     async fn get_required(
         &self,
         ifindex: u32,
-    ) -> Result<MacsecState, MacsecError> {
+    ) -> Result<NlMacSecState, NlMacSecError> {
         self.get(ifindex).await?.ok_or_else(|| {
-            MacsecError::new(
-                ErrorKind::NotFound,
+            NlMacSecError::new(
+                NlMacSecErrorKind::NotFound,
                 format!("MACsec SecY with ifindex {ifindex} does not exist"),
             )
         })
@@ -144,8 +145,8 @@ impl MacsecHandle {
         nl_header_flags: u16,
         message: MacSecMessage,
     ) -> Result<
-        impl Stream<Item = Result<MacSecMessage, MacsecError>>,
-        MacsecError,
+        impl Stream<Item = Result<MacSecMessage, NlMacSecError>>,
+        NlMacSecError,
     > {
         let mut nl_msg =
             NetlinkMessage::from(GenlMessage::from_payload(message));
@@ -153,8 +154,8 @@ impl MacsecHandle {
 
         match self.handle.request(nl_msg.clone()).await {
             Ok(stream) => Ok(parse_nl_msg_stream(nl_msg, stream)),
-            Err(e) => Err(MacsecError::with_netlink_message(
-                ErrorKind::NetlinkError,
+            Err(e) => Err(NlMacSecError::with_netlink_message(
+                NlMacSecErrorKind::NetlinkError,
                 format!("Netlink request failed: {e}"),
                 Some(nl_msg),
             )),
@@ -164,7 +165,7 @@ impl MacsecHandle {
     async fn do_request(
         &self,
         message: MacSecMessage,
-    ) -> Result<(), MacsecError> {
+    ) -> Result<(), NlMacSecError> {
         // A successful request is acknowledged with an `NLMSG_ERROR`
         // message without an error code, which ends the reply stream
         // without yielding an item, therefore an error is the only way a
@@ -186,7 +187,7 @@ fn parse_nl_msg_stream(
             GenetlinkError,
         >,
     >,
-) -> impl Stream<Item = Result<MacSecMessage, MacsecError>> {
+) -> impl Stream<Item = Result<MacSecMessage, NlMacSecError>> {
     let nl_msg = Arc::new(nl_msg);
 
     stream.filter_map(move |reply| {
@@ -204,8 +205,8 @@ fn parse_nl_msg_stream(
                     // the request.
                     NetlinkPayload::Error(err) if err.is_ack() => None,
                     NetlinkPayload::Error(err) => {
-                        Some(Err(MacsecError::with_errno(
-                            ErrorKind::KernelError,
+                        Some(Err(NlMacSecError::with_errno(
+                            NlMacSecErrorKind::KernelError,
                             netlink_error_message(&err),
                             Some(errno_from_code(err.code)),
                             Some((*nl_msg).clone()),
@@ -220,8 +221,8 @@ fn parse_nl_msg_stream(
                             None
                         } else {
                             let errno = errno_from_code(code);
-                            Some(Err(MacsecError::with_errno(
-                                ErrorKind::KernelError,
+                            Some(Err(NlMacSecError::with_errno(
+                                NlMacSecErrorKind::KernelError,
                                 format!(
                                     "Netlink dump failed: {}",
                                     io::Error::from_raw_os_error(errno)
@@ -235,14 +236,14 @@ fn parse_nl_msg_stream(
                     // An overrun message holds raw bytes of a message which
                     // could not be read, attach the request instead.
                     NetlinkPayload::Overrun(_) => {
-                        Some(Err(MacsecError::with_netlink_message(
-                            ErrorKind::Bug,
+                        Some(Err(NlMacSecError::with_netlink_message(
+                            NlMacSecErrorKind::Bug,
                             "Netlink message overrun, messages were lost",
                             Some((*nl_msg).clone()),
                         )))
                     }
-                    payload => Some(Err(MacsecError::with_netlink_message(
-                        ErrorKind::Bug,
+                    payload => Some(Err(NlMacSecError::with_netlink_message(
+                        NlMacSecErrorKind::Bug,
                         format!(
                             "Unexpected NetlinkPayload type: {}",
                             payload_type(&payload)
@@ -251,8 +252,8 @@ fn parse_nl_msg_stream(
                     ))),
                 }
             }
-            Err(e) => Some(Err(MacsecError::with_netlink_message(
-                ErrorKind::DecodeError,
+            Err(e) => Some(Err(NlMacSecError::with_netlink_message(
+                NlMacSecErrorKind::DecodeError,
                 format!("netlink decode error: {e}"),
                 Some((*nl_msg).clone()),
             ))),
@@ -328,7 +329,7 @@ mod tests {
 
     async fn parse_replies(
         replies: Vec<NetlinkMsg>,
-    ) -> Vec<Result<MacSecMessage, MacsecError>> {
+    ) -> Vec<Result<MacSecMessage, NlMacSecError>> {
         let replies: Vec<Result<NetlinkMsg, GenetlinkError>> =
             replies.into_iter().map(Ok).collect();
         parse_nl_msg_stream(inner_message(), stream::iter(replies))
@@ -360,7 +361,7 @@ mod tests {
 
         assert_eq!(replies.len(), 1);
         let err = replies[0].as_ref().expect_err("expected an error");
-        assert_eq!(err.kind(), ErrorKind::KernelError);
+        assert_eq!(err.kind(), NlMacSecErrorKind::KernelError);
         assert_eq!(err.errno(), Some(22));
         assert!(
             err.message().contains("Invalid argument"),
@@ -375,7 +376,7 @@ mod tests {
 
         assert_eq!(replies.len(), 1);
         let err = replies[0].as_ref().expect_err("expected an error");
-        assert_eq!(err.kind(), ErrorKind::KernelError);
+        assert_eq!(err.kind(), NlMacSecErrorKind::KernelError);
         assert_eq!(err.errno(), Some(19));
         assert!(
             err.message().contains("No such device"),
@@ -394,6 +395,6 @@ mod tests {
 
         assert_eq!(replies.len(), 1);
         let err = replies[0].as_ref().expect_err("expected an error");
-        assert_eq!(err.kind(), ErrorKind::Bug);
+        assert_eq!(err.kind(), NlMacSecErrorKind::Bug);
     }
 }
