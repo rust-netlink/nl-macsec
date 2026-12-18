@@ -863,15 +863,16 @@ impl NlMacSecConfig {
         }
 
         validate_lists(desired)?;
-        validate_keys(&current.secy, desired)?;
 
         let mut messages = Vec::new();
 
         let xpn = current.is_xpn();
+        let key_len = current.secy.key_len();
 
         if let Some(tx_sa) = &desired.tx_sa {
             messages.extend(tx_sa_messages(
                 desired.ifindex,
+                key_len,
                 tx_sa,
                 &current.tx_sa,
                 xpn,
@@ -881,6 +882,7 @@ impl NlMacSecConfig {
         if let Some(rx_sc) = &desired.rx_sc {
             messages.extend(rx_sc_messages(
                 desired.ifindex,
+                key_len,
                 rx_sc,
                 &current.rx_sc,
                 xpn,
@@ -927,35 +929,14 @@ fn validate_unique_ans(
     Ok(())
 }
 
-fn validate_keys(
-    secy: &NlMacSecSecyState,
-    config: &NlMacSecConfig,
-) -> Result<(), NlMacSecError> {
-    if let Some(tx_sa) = &config.tx_sa {
-        for sa in tx_sa {
-            validate_key(secy, sa)?;
-        }
-    }
-    if let Some(rx_sc) = &config.rx_sc {
-        for sc in rx_sc {
-            if let Some(sa_list) = &sc.sa_list {
-                for sa in sa_list {
-                    validate_key(secy, sa)?;
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
 fn validate_key(
-    secy: &NlMacSecSecyState,
+    key_len: Option<usize>,
     sa: &NlMacSecSaConfig,
 ) -> Result<(), NlMacSecError> {
     let Some(install) = &sa.install else {
         return Ok(());
     };
-    if let Some(expected) = secy.key_len()
+    if let Some(expected) = key_len
         && install.key.len() != expected
     {
         return Err(invalid_input(&format!(
@@ -1062,6 +1043,7 @@ fn rx_sa_replacement(
 
 fn tx_sa_messages(
     ifindex: u32,
+    key_len: Option<usize>,
     desired: &[NlMacSecSaConfig],
     current: &[NlMacSecSaState],
     xpn: bool,
@@ -1085,12 +1067,16 @@ fn tx_sa_messages(
 
     for wanted in desired {
         match current.iter().find(|sa| sa.an == wanted.an) {
-            None => messages.push(
-                tx_sa_from_config(ifindex, wanted, xpn)?
-                    .build(MacSecCmd::AddTxSa)?,
-            ),
+            None => {
+                validate_key(key_len, wanted)?;
+                messages.push(
+                    tx_sa_from_config(ifindex, wanted, xpn)?
+                        .build(MacSecCmd::AddTxSa)?,
+                );
+            }
             Some(current_sa) => {
                 if sa_needs_replacement(wanted, current_sa, xpn)? {
+                    validate_key(key_len, wanted)?;
                     if current_sa.active == Some(true) {
                         let mut deactivate =
                             NlMacSecTxSa::new(ifindex, wanted.an);
@@ -1122,6 +1108,7 @@ fn tx_sa_messages(
 
 fn rx_sc_messages(
     ifindex: u32,
+    key_len: Option<usize>,
     desired: &[NlMacSecRxScConfig],
     current: &[NlMacSecRxScState],
     xpn: bool,
@@ -1163,6 +1150,7 @@ fn rx_sc_messages(
                 current_sc.map(|sc| sc.sa_list.as_slice()).unwrap_or(&[]);
             messages.extend(rx_sa_messages(
                 ifindex,
+                key_len,
                 wanted_sc.sci,
                 wanted_sas,
                 current_sas,
@@ -1176,6 +1164,7 @@ fn rx_sc_messages(
 
 fn rx_sa_messages(
     ifindex: u32,
+    key_len: Option<usize>,
     sci: u64,
     desired: &[NlMacSecSaConfig],
     current: &[NlMacSecSaState],
@@ -1200,12 +1189,16 @@ fn rx_sa_messages(
 
     for wanted in desired {
         match current.iter().find(|sa| sa.an == wanted.an) {
-            None => messages.push(
-                rx_sa_from_config(ifindex, sci, wanted, xpn)?
-                    .build(MacSecCmd::AddRxSa)?,
-            ),
+            None => {
+                validate_key(key_len, wanted)?;
+                messages.push(
+                    rx_sa_from_config(ifindex, sci, wanted, xpn)?
+                        .build(MacSecCmd::AddRxSa)?,
+                );
+            }
             Some(current_sa) => {
                 if sa_needs_replacement(wanted, current_sa, xpn)? {
+                    validate_key(key_len, wanted)?;
                     if current_sa.active == Some(true) {
                         let mut deactivate =
                             NlMacSecRxSa::new(ifindex, sci, wanted.an);
@@ -2561,6 +2554,64 @@ mod tests {
         desired.tx_sa = Some(vec![sa]);
 
         assert!(desired.to_messages(&current).unwrap().is_empty());
+    }
+
+    #[test]
+    fn to_messages_reapplying_same_key_id_ignores_invalid_install() {
+        let key_id = NlMacSecSaKeyId::new([0x01; 16]);
+        let mut current = NlMacSecState {
+            ifindex: 3,
+            ..Default::default()
+        };
+        current.tx_sa = vec![NlMacSecSaState {
+            an: 0,
+            key_id,
+            active: Some(true),
+            ..Default::default()
+        }];
+        current.rx_sc = vec![NlMacSecRxScState {
+            sci: 9,
+            active: Some(true),
+            sa_list: vec![NlMacSecSaState {
+                an: 0,
+                key_id,
+                active: Some(true),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }];
+
+        let wrong_install = || {
+            Some(NlMacSecSaInstall {
+                key: NlMacSecSaKey::new(vec![0x82; 32]),
+                salt: None,
+                initial_pn: Some(99),
+            })
+        };
+        let mut tx_sa = NlMacSecSaConfig::new(0);
+        tx_sa.key_id = Some(key_id);
+        tx_sa.active = Some(true);
+        tx_sa.install = wrong_install();
+        let mut rx_sa = NlMacSecSaConfig::new(0);
+        rx_sa.key_id = Some(key_id);
+        rx_sa.active = Some(true);
+        rx_sa.install = wrong_install();
+
+        let mut desired = NlMacSecConfig::new(3);
+        desired.tx_sa = Some(vec![tx_sa]);
+        desired.rx_sc = Some(vec![NlMacSecRxScConfig {
+            sci: 9,
+            active: Some(true),
+            sa_list: Some(vec![rx_sa]),
+        }]);
+
+        assert!(desired.to_messages(&current).unwrap().is_empty());
+
+        desired.tx_sa.as_mut().unwrap()[0].key_id =
+            Some(NlMacSecSaKeyId::new([0x02; 16]));
+        let error = desired.to_messages(&current).unwrap_err();
+        assert_eq!(error.kind(), NlMacSecErrorKind::InvalidInput);
+        assert!(error.message().contains("16 bytes"));
     }
 
     #[test]
