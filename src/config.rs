@@ -32,7 +32,7 @@ fn canonical_cipher_suite(cipher_suite: MacSecCipherId) -> MacSecCipherId {
 
 /// The configuration of a transmit secure association (TX SA), as accepted
 /// by `ip macsec add|set|del DEV tx sa AN`.
-#[derive(Clone, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Debug, Default)]
 #[non_exhaustive]
 pub(crate) struct NlMacSecTxSa {
     /// The ifindex of the MACsec netdevice.
@@ -44,12 +44,12 @@ pub(crate) struct NlMacSecTxSa {
     /// Use the 64-bit extended packet number (XPN) format.
     pub xpn: bool,
     /// The secure association key.
-    pub key: Option<Vec<u8>>,
+    pub key: Option<NlMacSecSaKey>,
     /// The key identifier, up to 16 bytes. The kernel stores exactly 16
     /// bytes, so the value is zero padded.
     pub key_id: Option<Vec<u8>>,
     /// The XPN salt, required for XPN cipher suites.
-    pub salt: Option<[u8; MACSEC_SALT_LEN]>,
+    pub salt: Option<MacSecSalt>,
     /// The XPN short secure channel identifier, required for XPN cipher
     /// suites.
     pub ssci: Option<u32>,
@@ -99,9 +99,9 @@ impl NlMacSecTxSa {
                 an: self.an,
                 pn: self.pn,
                 xpn: self.xpn,
-                key: self.key.as_deref(),
+                key: self.key.as_ref().map(NlMacSecSaKey::as_bytes),
                 key_id: self.key_id.as_deref(),
-                salt: self.salt.as_ref(),
+                salt: self.salt.as_ref().map(MacSecSalt::as_bytes),
                 ssci: self.ssci,
                 active: self.active,
             },
@@ -178,7 +178,7 @@ impl NlMacSecRxSc {
 
 /// The configuration of a receive secure association (RX SA), as accepted
 /// by `ip macsec add|set|del DEV rx SCI sa AN`.
-#[derive(Clone, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Debug, Default)]
 #[non_exhaustive]
 pub(crate) struct NlMacSecRxSa {
     /// The ifindex of the MACsec netdevice.
@@ -192,12 +192,12 @@ pub(crate) struct NlMacSecRxSa {
     /// Use the 64-bit extended packet number (XPN) format.
     pub xpn: bool,
     /// The secure association key.
-    pub key: Option<Vec<u8>>,
+    pub key: Option<NlMacSecSaKey>,
     /// The key identifier, up to 16 bytes. The kernel stores exactly 16
     /// bytes, so the value is zero padded.
     pub key_id: Option<Vec<u8>>,
     /// The XPN salt, required for XPN cipher suites.
-    pub salt: Option<[u8; MACSEC_SALT_LEN]>,
+    pub salt: Option<MacSecSalt>,
     /// The XPN short secure channel identifier, required for XPN cipher
     /// suites.
     pub ssci: Option<u32>,
@@ -243,9 +243,9 @@ impl NlMacSecRxSa {
                 an: self.an,
                 pn: self.pn,
                 xpn: self.xpn,
-                key: self.key.as_deref(),
+                key: self.key.as_ref().map(NlMacSecSaKey::as_bytes),
                 key_id: self.key_id.as_deref(),
-                salt: self.salt.as_ref(),
+                salt: self.salt.as_ref().map(MacSecSalt::as_bytes),
                 ssci: self.ssci,
                 active: self.active,
             },
@@ -1005,9 +1005,9 @@ fn tx_sa_replacement(
         an: wanted.an,
         pn: install.initial_pn.or(Some(1)),
         xpn,
-        key: Some(install.key.as_bytes().to_vec()),
+        key: Some(install.key.clone()),
         key_id: Some(key_id.as_bytes().to_vec()),
-        salt: install.salt.as_ref().map(|salt| *salt.as_bytes()),
+        salt: install.salt.clone(),
         ssci: wanted.ssci.or(current.ssci),
         active: wanted.active.or(current.active),
     })
@@ -1033,9 +1033,9 @@ fn rx_sa_replacement(
         an: wanted.an,
         pn: install.initial_pn.or(Some(1)),
         xpn,
-        key: Some(install.key.as_bytes().to_vec()),
+        key: Some(install.key.clone()),
         key_id: Some(key_id.as_bytes().to_vec()),
-        salt: install.salt.as_ref().map(|salt| *salt.as_bytes()),
+        salt: install.salt.clone(),
         ssci: wanted.ssci.or(current.ssci),
         active: wanted.active.or(current.active),
     })
@@ -1246,9 +1246,9 @@ fn tx_sa_from_config(
         an: config.an,
         pn: install.initial_pn.or(Some(1)),
         xpn,
-        key: Some(install.key.as_bytes().to_vec()),
+        key: Some(install.key.clone()),
         key_id: Some(key_id.as_bytes().to_vec()),
-        salt: install.salt.as_ref().map(|salt| *salt.as_bytes()),
+        salt: install.salt.clone(),
         ssci: config.ssci,
         active: config.active,
     })
@@ -1272,9 +1272,9 @@ fn rx_sa_from_config(
         an: config.an,
         pn: install.initial_pn.or(Some(1)),
         xpn,
-        key: Some(install.key.as_bytes().to_vec()),
+        key: Some(install.key.clone()),
         key_id: Some(key_id.as_bytes().to_vec()),
-        salt: install.salt.as_ref().map(|salt| *salt.as_bytes()),
+        salt: install.salt.clone(),
         ssci: config.ssci,
         active: config.active,
     })
@@ -1584,7 +1584,7 @@ mod tests {
     fn build_add_tx_sa() {
         let config = NlMacSecTxSa {
             pn: Some(1),
-            key: Some(vec![0x81; 16]),
+            key: Some(NlMacSecSaKey::new(vec![0x81; 16])),
             key_id: Some(vec![0x01]),
             active: Some(true),
             ..NlMacSecTxSa::new(3, 0)
@@ -1615,9 +1615,9 @@ mod tests {
         let config = NlMacSecTxSa {
             pn: Some(0x1_0000_0001),
             xpn: true,
-            key: Some(vec![0x81; 16]),
+            key: Some(NlMacSecSaKey::new(vec![0x81; 16])),
             key_id: Some(vec![0x01]),
-            salt: Some([0x83; MACSEC_SALT_LEN]),
+            salt: Some(MacSecSalt::new([0x83; MACSEC_SALT_LEN])),
             ssci: Some(123),
             active: Some(true),
             ..NlMacSecTxSa::new(3, 0)
@@ -1650,7 +1650,7 @@ mod tests {
     #[test]
     fn build_delete_tx_sa_sends_only_an() {
         let config = NlMacSecTxSa {
-            key: Some(vec![0x81; 16]),
+            key: Some(NlMacSecSaKey::new(vec![0x81; 16])),
             key_id: Some(vec![0x01]),
             ..NlMacSecTxSa::new(3, 2)
         };
@@ -1670,7 +1670,7 @@ mod tests {
     #[test]
     fn build_update_tx_sa_rejects_key() {
         let config = NlMacSecTxSa {
-            key: Some(vec![0x81; 16]),
+            key: Some(NlMacSecSaKey::new(vec![0x81; 16])),
             ..NlMacSecTxSa::new(3, 0)
         };
         assert!(config.build(MacSecCmd::UpdateTxSa).is_err());
@@ -1704,7 +1704,7 @@ mod tests {
     fn build_add_rx_sa() {
         let config = NlMacSecRxSa {
             pn: Some(2),
-            key: Some(vec![0x82; 16]),
+            key: Some(NlMacSecSaKey::new(vec![0x82; 16])),
             key_id: Some(vec![0x00]),
             active: Some(true),
             ..NlMacSecRxSa::new(3, 0x0ed1490827840009, 0)
@@ -1841,6 +1841,31 @@ mod tests {
         assert!(!output.contains(&format!("{:?}", [0xBBu8; MACSEC_SALT_LEN])));
         assert!(!output.contains(&format!("{:?}", [0xCCu8; 16])));
         assert!(!output.contains(&format!("{:?}", [0xDDu8; MACSEC_SALT_LEN])));
+    }
+
+    #[test]
+    fn internal_sa_debug_output_redacts_key_and_salt() {
+        let tx_sa = NlMacSecTxSa {
+            key: Some(NlMacSecSaKey::new(vec![0xAA; 16])),
+            salt: Some(MacSecSalt::new([0xBB; MACSEC_SALT_LEN])),
+            ..NlMacSecTxSa::new(3, 0)
+        };
+        let rx_sa = NlMacSecRxSa {
+            key: Some(NlMacSecSaKey::new(vec![0xCC; 16])),
+            salt: Some(MacSecSalt::new([0xDD; MACSEC_SALT_LEN])),
+            ..NlMacSecRxSa::new(3, 9, 0)
+        };
+
+        for output in [format!("{tx_sa:?}"), format!("{rx_sa:?}")] {
+            assert!(!output.contains(&format!("{:?}", vec![0xAAu8; 16])));
+            assert!(!output.contains(&format!("{:?}", vec![0xCCu8; 16])));
+            assert!(
+                !output.contains(&format!("{:?}", [0xBBu8; MACSEC_SALT_LEN]))
+            );
+            assert!(
+                !output.contains(&format!("{:?}", [0xDDu8; MACSEC_SALT_LEN]))
+            );
+        }
     }
 
     #[test]
@@ -2866,7 +2891,7 @@ mod tests {
         assert!(
             NlMacSecTxSa {
                 pn: Some(0),
-                key: Some(vec![0x81; 16]),
+                key: Some(NlMacSecSaKey::new(vec![0x81; 16])),
                 key_id: Some(vec![1]),
                 ..NlMacSecTxSa::new(3, 0)
             }
@@ -2876,9 +2901,9 @@ mod tests {
         assert!(
             NlMacSecTxSa {
                 pn: Some(1),
-                key: Some(vec![0x81; 16]),
+                key: Some(NlMacSecSaKey::new(vec![0x81; 16])),
                 key_id: Some(vec![1]),
-                salt: Some([0; 12]),
+                salt: Some(MacSecSalt::new([0; 12])),
                 ..NlMacSecTxSa::new(3, 0)
             }
             .build(MacSecCmd::AddTxSa)

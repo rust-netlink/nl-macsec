@@ -8,6 +8,7 @@ use netlink_packet_macsec::{
     MacSecAttribute, MacSecKey, MacSecMessage, MacSecRxScAttribute,
     MacSecSaAttribute, MacSecSalt,
 };
+use zeroize::Zeroize;
 
 /// Replace key material in `msg` with zeros.
 pub(crate) fn redact_message(
@@ -19,14 +20,14 @@ pub(crate) fn redact_message(
         }
         // Raw bytes of a request can not be redacted reliably.
         NetlinkPayload::Error(err_msg) => redact_error_message(err_msg),
-        NetlinkPayload::Overrun(bytes) => bytes.clear(),
+        NetlinkPayload::Overrun(bytes) => bytes.zeroize(),
         _ => (),
     }
 }
 
 /// Remove echoed request bytes from an error message.
 pub(crate) fn redact_error_message(err_msg: &mut ErrorMessage) {
-    err_msg.original_request.clear();
+    err_msg.original_request.zeroize();
 }
 
 /// Replace key material in a standalone MACsec message with zeros.
