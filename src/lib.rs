@@ -15,6 +15,8 @@
 //! A desired state is applied with a single [NlMacSecHandle::apply] request:
 //!
 //! ```no_run
+//! # #[cfg(any(feature = "tokio_socket", feature = "async_io_socket"))]
+//! # mod example {
 //! use nl_macsec::{
 //!     NlMacSecConfig, NlMacSecSaConfig, NlMacSecSaInstall, NlMacSecSaKey,
 //!     NlMacSecSaKeyId,
@@ -38,6 +40,7 @@
 //!     handle.apply(config).execute().await?;
 //!     Ok(())
 //! }
+//! # }
 //! ```
 //!
 //! Key material in [NlMacSecSaConfig::install] is only used when an SA is
@@ -93,6 +96,9 @@ pub use self::{
 };
 
 // Compile the examples of the README as doc tests.
-#[cfg(doctest)]
+#[cfg(all(
+    doctest,
+    any(feature = "tokio_socket", feature = "async_io_socket")
+))]
 #[doc = include_str!("../README.md")]
 struct ReadmeDoctests;
