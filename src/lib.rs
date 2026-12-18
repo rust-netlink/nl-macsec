@@ -88,7 +88,7 @@ pub use self::{
         NlMacSecSaState, NlMacSecSaStats, NlMacSecSecyState, NlMacSecSecyStats,
         NlMacSecState, NlMacSecTxScStats,
     },
-    connection::new_connection_with_socket,
+    connection::{NlMacSecMessageStream, new_connection_with_socket},
     error::{NlMacSecError, NlMacSecErrorKind},
     handle::NlMacSecHandle,
     key::{NlMacSecSaKey, NlMacSecSaKeyId},
