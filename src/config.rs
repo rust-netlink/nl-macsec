@@ -19,6 +19,16 @@ const MACSEC_NUM_AN: u8 = 4;
 const MACSEC_KEYID_LEN: usize = 16;
 pub const MACSEC_SALT_LEN: usize = 12;
 const MACSEC_MAX_KEY_LEN: usize = 128;
+const MACSEC_DEFAULT_CIPHER_ID: u64 = 0x0080_0200_0100_0001;
+
+fn canonical_cipher_suite(cipher_suite: MacSecCipherId) -> MacSecCipherId {
+    match cipher_suite {
+        MacSecCipherId::Other(MACSEC_DEFAULT_CIPHER_ID) => {
+            MacSecCipherId::GcmAes128
+        }
+        cipher_suite => cipher_suite,
+    }
+}
 
 /// The configuration of a transmit secure association (TX SA), as accepted
 /// by `ip macsec add|set|del DEV tx sa AN`.
@@ -583,7 +593,7 @@ pub struct NlMacSecSecyState {
 impl NlMacSecSecyState {
     /// The key length required by the cipher suite, when known.
     pub fn key_len(&self) -> Option<usize> {
-        match self.cipher_suite {
+        match canonical_cipher_suite(self.cipher_suite) {
             MacSecCipherId::GcmAes128 | MacSecCipherId::GcmAesXpn128 => {
                 Some(16)
             }
@@ -1306,7 +1316,8 @@ impl TryFrom<MacSecMessage> for NlMacSecState {
                                 secy.window = Some(value)
                             }
                             MacSecSecyAttribute::CipherSuite(value) => {
-                                secy.cipher_suite = value
+                                secy.cipher_suite =
+                                    canonical_cipher_suite(value)
                             }
                             MacSecSecyAttribute::IcvLen(value) => {
                                 secy.icv_len = value
@@ -2166,6 +2177,32 @@ mod tests {
         assert_eq!(
             state.rx_sc[0].sa_list[0].key_id,
             NlMacSecSaKeyId::new([2; 16])
+        );
+    }
+
+    #[test]
+    fn default_gcm_aes_128_cipher_is_canonical() {
+        const DEFAULT_CIPHER_ID: u64 = 0x0080_0200_0100_0001;
+        let message = MacSecMessage::from_parts(
+            MacSecCmd::GetTxSc,
+            vec![
+                MacSecAttribute::IfIndex(3),
+                MacSecAttribute::Secy(vec![MacSecSecyAttribute::CipherSuite(
+                    MacSecCipherId::Other(DEFAULT_CIPHER_ID),
+                )]),
+            ],
+        );
+
+        let state = NlMacSecState::try_from(message).unwrap();
+        assert_eq!(state.secy.cipher_suite, MacSecCipherId::GcmAes128);
+        assert_eq!(state.key_len(), Some(16));
+        assert_eq!(
+            NlMacSecSecyState {
+                cipher_suite: MacSecCipherId::Other(DEFAULT_CIPHER_ID),
+                ..Default::default()
+            }
+            .key_len(),
+            Some(16)
         );
     }
 
