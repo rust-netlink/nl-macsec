@@ -60,24 +60,12 @@ mod handle;
 mod key;
 mod redact;
 
-#[doc(no_inline)]
-pub use genetlink::{GenetlinkError, RawGenlMessage};
-#[doc(no_inline)]
-pub use netlink_packet_core::NetlinkMessage;
-#[doc(no_inline)]
-pub use netlink_packet_generic::GenlMessage;
-#[doc(no_inline)]
-pub use netlink_packet_macsec::{
-    MacSecAttribute, MacSecCipherId, MacSecCmd, MacSecMessage, MacSecOffload,
-    MacSecOffloadAttribute, MacSecRxScAttribute, MacSecRxScStatsAttribute,
-    MacSecSaAttribute, MacSecSaStatsAttribute, MacSecSalt, MacSecSci,
-    MacSecSecyAttribute, MacSecSecyStatsAttribute, MacSecTxScStatsAttribute,
-    MacSecValidate,
-};
-#[doc(no_inline)]
-pub use netlink_proto::{Connection, NetlinkUnsolicitedStream};
-#[doc(no_inline)]
-pub use netlink_sys::SocketAddr;
+pub use genetlink;
+pub use netlink_packet_core as packet_core;
+pub use netlink_packet_generic as packet_generic;
+pub use netlink_packet_macsec as packet_macsec;
+pub use netlink_proto as proto;
+pub use netlink_proto::sys;
 
 #[cfg(any(feature = "tokio_socket", feature = "async_io_socket"))]
 pub use self::connection::new_connection;

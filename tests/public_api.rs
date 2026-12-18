@@ -4,13 +4,19 @@ use std::fmt::Debug;
 
 use futures_util::stream::{FusedStream, Stream};
 use nl_macsec::{
-    Connection, NetlinkMessage, NlMacSecHandle, NlMacSecMessageStream,
-    RawGenlMessage, SocketAddr,
+    NlMacSecHandle, NlMacSecMessageStream,
+    genetlink::RawGenlMessage,
+    packet_core::NetlinkMessage,
+    packet_generic::GenlMessage,
+    packet_macsec::{MacSecKey, MacSecKeyId, MacSecMessage, MacSecSaAttribute},
+    proto::Connection,
+    sys::SocketAddr,
 };
 
 type NlMacSecConnection = Connection<RawGenlMessage>;
 type NlMacSecStreamItem =
     Result<(NetlinkMessage<RawGenlMessage>, SocketAddr), std::io::Error>;
+type NlMacSecNetlinkMessage = NetlinkMessage<GenlMessage<MacSecMessage>>;
 
 fn assert_stream_traits<S>()
 where
@@ -33,6 +39,10 @@ fn public_connection_types_are_nameable() {
     let _: Option<NlMacSecConnection> = None;
     let _: Option<NlMacSecHandle> = None;
     let _: Option<NlMacSecMessageStream> = None;
+    let _: Option<NlMacSecNetlinkMessage> = None;
+    let _: Option<MacSecSaAttribute> = None;
+    let _: Option<MacSecKey> = None;
+    let _: Option<MacSecKeyId> = None;
     assert_stream_traits::<NlMacSecMessageStream>();
 }
 

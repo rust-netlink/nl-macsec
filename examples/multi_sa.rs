@@ -3,8 +3,9 @@
 use std::error::Error;
 
 use nl_macsec::{
-    MacSecOffload, NlMacSecConfig, NlMacSecRxScConfig, NlMacSecSaConfig,
-    NlMacSecSaInstall, NlMacSecSaKey, NlMacSecSaKeyId, new_connection,
+    NlMacSecConfig, NlMacSecRxScConfig, NlMacSecSaConfig, NlMacSecSaInstall,
+    NlMacSecSaKey, NlMacSecSaKeyId, new_connection,
+    packet_macsec::MacSecOffload,
 };
 
 fn sa(an: u8, key: u8) -> NlMacSecSaConfig {
