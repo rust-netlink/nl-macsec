@@ -285,6 +285,27 @@ impl MacsecOffload {
     }
 }
 
+/// Build the offload update request for `current` when the mode must change.
+///
+/// The kernel only permits changing the offload mode while the MACsec
+/// interface is down and has no configured TX SAs or RX SCs. Existing rules
+/// are checked here; link state is enforced by the kernel.
+pub(crate) fn offload_update_message(
+    current: &MacsecState,
+    offload: MacSecOffload,
+) -> Result<Option<MacSecMessage>, MacsecError> {
+    if current.secy.offload == Some(offload) {
+        return Ok(None);
+    }
+    if !current.tx_sa.is_empty() || !current.rx_sc.is_empty() {
+        return Err(invalid_input(
+            "changing the MACsec offload mode requires a down interface with \
+             no TX SAs or RX SCs",
+        ));
+    }
+    Ok(Some(MacsecOffload::new(current.ifindex, offload).build()))
+}
+
 struct SaFields<'a> {
     an: u8,
     pn: Option<u64>,
@@ -408,13 +429,14 @@ fn invalid_input(msg: &str) -> MacsecError {
 /// [MacsecRxScConfig::sa_list] are complete desired sets when they are
 /// `Some`, and are left untouched when they are `None`.
 /// `Some(Vec::new())` therefore removes all entries of that list.
+///
+/// The offload mode is not part of this aggregate configuration. Change it
+/// separately with [crate::MacsecHandle::set_offload].
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct MacsecConfig {
     /// The ifindex of the MACsec netdevice.
     pub ifindex: u32,
-    /// The offload mode. `None` leaves the current mode unchanged.
-    pub offload: Option<MacSecOffload>,
     /// The TX SAs of the transmit secure channel.
     ///
     /// `None` leaves the current TX SAs untouched. `Some(list)` describes
@@ -434,8 +456,8 @@ pub struct MacsecConfig {
 impl MacsecConfig {
     /// Create a configuration for the MACsec netdevice with `ifindex`.
     ///
-    /// List fields and other optional properties are `None`, so applying this
-    /// configuration leaves the current state unchanged.
+    /// List fields are `None`, so applying this configuration leaves the
+    /// current state unchanged.
     pub fn new(ifindex: u32) -> Self {
         Self {
             ifindex,
@@ -446,11 +468,12 @@ impl MacsecConfig {
     /// Create a configuration representing the observable state in `state`.
     ///
     /// The returned configuration contains no key material and no initial
-    /// packet number. Applying it against `state` generates no messages.
+    /// packet number. It does not include the offload mode, which is not
+    /// reconciled by [crate::MacsecHandle::apply]. Applying it against
+    /// `state` generates no messages.
     pub fn from_state(state: &MacsecState) -> Self {
         Self {
             ifindex: state.ifindex,
-            offload: state.secy.offload,
             tx_sa: Some(
                 state
                     .tx_sa
@@ -805,8 +828,9 @@ impl MacsecConfig {
     /// are not listed. `Some(Vec::new())` deletes all entries of that list.
     ///
     /// Existing SAs are matched by AN (within the SC for RX SAs). The
-    /// current state determines the XPN encoding and key length; read-only
-    /// SecY properties from the desired configuration are not applied.
+    /// current state determines the XPN encoding and key length. Read-only
+    /// SecY properties, including the offload mode, are not applied; use
+    /// [crate::MacsecHandle::set_offload] for the latter.
     ///
     /// [MacsecSaConfig::install] is only used when the SA is absent or its
     /// key ID differs from the current state. When the key ID matches,
@@ -830,12 +854,6 @@ impl MacsecConfig {
         validate_keys(&current.secy, desired)?;
 
         let mut messages = Vec::new();
-
-        if let Some(offload) = desired.offload
-            && current.secy.offload != Some(offload)
-        {
-            messages.push(MacsecOffload::new(desired.ifindex, offload).build());
-        }
 
         let xpn = current.is_xpn();
 
@@ -1723,6 +1741,93 @@ mod tests {
                     ]),
                 ],
             )
+        );
+    }
+
+    #[test]
+    fn offload_update_is_noop_when_mode_matches() {
+        let current = MacsecState {
+            ifindex: 3,
+            secy: MacsecSecyState {
+                offload: Some(MacSecOffload::Phy),
+                ..Default::default()
+            },
+            tx_sa: vec![MacsecSaState::default()],
+            rx_sc: vec![MacsecRxScState::default()],
+            ..Default::default()
+        };
+
+        assert!(
+            offload_update_message(&current, MacSecOffload::Phy)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn offload_update_builds_message_when_rules_are_absent() {
+        let current = MacsecState {
+            ifindex: 3,
+            secy: MacsecSecyState {
+                offload: Some(MacSecOffload::Off),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        let message = offload_update_message(&current, MacSecOffload::Phy)
+            .unwrap()
+            .expect("expected an offload update message");
+        assert_eq!(message, MacsecOffload::new(3, MacSecOffload::Phy).build());
+    }
+
+    #[test]
+    fn offload_update_rejects_configured_rules() {
+        let mut with_tx_sa = MacsecState {
+            ifindex: 3,
+            ..Default::default()
+        };
+        with_tx_sa.tx_sa = vec![MacsecSaState::default()];
+        let error = offload_update_message(&with_tx_sa, MacSecOffload::Phy)
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidInput);
+        assert!(error.message().contains("TX SAs or RX SCs"));
+
+        let mut with_rx_sc = MacsecState {
+            ifindex: 3,
+            ..Default::default()
+        };
+        with_rx_sc.rx_sc = vec![MacsecRxScState::default()];
+        let error = offload_update_message(&with_rx_sc, MacSecOffload::Off)
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidInput);
+        assert!(error.message().contains("TX SAs or RX SCs"));
+    }
+
+    #[test]
+    fn to_messages_does_not_emit_offload() {
+        let current = MacsecState {
+            ifindex: 3,
+            secy: MacsecSecyState {
+                offload: Some(MacSecOffload::Off),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut desired = MacsecConfig::new(3);
+        let mut sa = MacsecSaConfig::new(0);
+        sa.key_id = Some(MacsecKeyId::new([0x01; 16]));
+        sa.install = Some(MacsecSaInstall::new(MacsecKey::new(vec![0x81; 16])));
+        sa.active = Some(true);
+        desired.tx_sa = Some(vec![sa]);
+
+        let messages = desired.to_messages(&current).unwrap();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].cmd, MacSecCmd::AddTxSa);
+        assert!(
+            messages
+                .iter()
+                .all(|message| message.cmd != MacSecCmd::UpdateOffload)
         );
     }
 

@@ -68,6 +68,11 @@ async fn delete() -> Result<(), Box<dyn std::error::Error>> {
 An RX SC is kept when it is still listed; set its `sa_list` to
 `Some(Vec::new())` to delete all its SAs without deleting the SC.
 
+The offload mode is not part of `MacsecConfig` and is not reconciled by
+`apply`. Change it separately with
+`MacsecHandle::set_offload(ifindex, offload).await`; the kernel requires the
+interface to be down with no configured TX SAs or RX SCs.
+
 ## Examples
 
 Runnable examples are in the `examples` directory (default `tokio_socket`

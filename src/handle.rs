@@ -9,9 +9,12 @@ use netlink_packet_core::{
     NetlinkPayload,
 };
 use netlink_packet_generic::GenlMessage;
-use netlink_packet_macsec::{MacSecCmd, MacSecMessage};
+use netlink_packet_macsec::{MacSecCmd, MacSecMessage, MacSecOffload};
 
-use crate::{ErrorKind, MacsecConfig, MacsecError, MacsecState};
+use crate::{
+    ErrorKind, MacsecConfig, MacsecError, MacsecState,
+    config::offload_update_message,
+};
 
 #[derive(Clone, Debug)]
 pub struct MacsecHandle {
@@ -63,9 +66,10 @@ impl MacsecHandle {
     /// The current SecY state is read first and the minimum set of add,
     /// update and delete requests is sent to make it match `config`.
     ///
-    /// MACsec netdevice properties except the offload mode (`sci`, cipher
-    /// suite, ICV length, encryption, ...) are configured through rtnetlink
-    /// when the netdevice is created and are read-only here.
+    /// MACsec netdevice properties (`sci`, cipher suite, ICV length,
+    /// encryption, ...) are configured through rtnetlink when the netdevice
+    /// is created and are read-only here. The offload mode is changed
+    /// separately with [MacsecHandle::set_offload].
     ///
     /// List fields ([MacsecConfig::tx_sa], [MacsecConfig::rx_sc] and
     /// [crate::MacsecRxScConfig::sa_list]) are complete desired sets when
@@ -89,22 +93,50 @@ impl MacsecHandle {
         &self,
         config: &MacsecConfig,
     ) -> Result<(), MacsecError> {
-        let Some(current) = self.get(config.ifindex).await? else {
-            return Err(MacsecError::new(
-                ErrorKind::NotFound,
-                format!(
-                    "MACsec SecY with ifindex {} does not exist",
-                    config.ifindex
-                ),
-            ));
-        };
-
+        let current = self.get_required(config.ifindex).await?;
         let messages = config.to_messages(&current)?;
         for message in messages {
             self.do_request(message).await?;
         }
 
         Ok(())
+    }
+
+    /// Change the MACsec offload mode of the SecY with `ifindex`.
+    ///
+    /// The offload mode is not part of [MacsecConfig] and is never changed
+    /// by [MacsecHandle::apply]. The kernel only permits changing it while
+    /// the MACsec interface is down and has no configured TX SAs or RX SCs.
+    /// Existing TX SAs or RX SCs are rejected with [ErrorKind::InvalidInput];
+    /// link state is enforced by the kernel, which returns `EBUSY` when the
+    /// interface is up.
+    ///
+    /// Setting the current offload mode is a no-op. An unsupported mode
+    /// returns the kernel error (`EOPNOTSUPP`).
+    ///
+    /// Returns [ErrorKind::NotFound] when `ifindex` is not a MACsec SecY.
+    pub async fn set_offload(
+        &self,
+        ifindex: u32,
+        offload: MacSecOffload,
+    ) -> Result<(), MacsecError> {
+        let current = self.get_required(ifindex).await?;
+        let Some(message) = offload_update_message(&current, offload)? else {
+            return Ok(());
+        };
+        self.do_request(message).await
+    }
+
+    async fn get_required(
+        &self,
+        ifindex: u32,
+    ) -> Result<MacsecState, MacsecError> {
+        self.get(ifindex).await?.ok_or_else(|| {
+            MacsecError::new(
+                ErrorKind::NotFound,
+                format!("MACsec SecY with ifindex {ifindex} does not exist"),
+            )
+        })
     }
 
     async fn request(

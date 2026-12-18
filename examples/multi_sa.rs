@@ -41,6 +41,13 @@ async fn run() -> Result<(), Box<dyn Error>> {
     let (conn, handle, _) = new_connection()?;
     tokio::spawn(conn);
 
+    // Changing the offload mode requires a down interface with no configured
+    // TX SAs or RX SCs, so set it before applying the rules below.
+    if let Some(offload) = offload {
+        handle.set_offload(ifindex, offload).await?;
+        println!("set offload mode to {offload:?}");
+    }
+
     let mut config = MacsecConfig::new(ifindex);
     config.tx_sa =
         Some(vec![sa(0, 0x81), sa(1, 0x82), sa(2, 0x83), sa(3, 0x84)]);
@@ -55,13 +62,6 @@ async fn run() -> Result<(), Box<dyn Error>> {
     println!(
         "applied 4 TX SAs and 4 RX SAs for SCI {sci:016x} on ifindex {ifindex}"
     );
-
-    if let Some(offload) = offload {
-        let mut config = MacsecConfig::new(ifindex);
-        config.offload = Some(offload);
-        handle.apply(&config).await?;
-        println!("set offload mode to {offload:?}");
-    }
 
     Ok(())
 }

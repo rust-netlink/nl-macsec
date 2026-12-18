@@ -47,6 +47,10 @@
 //! [MacsecRxScConfig::sa_list] are left untouched when they are `None` and
 //! describe the complete desired set when they are `Some`.
 //! `Some(Vec::new())` removes all entries of that list.
+//!
+//! The offload mode is not part of [MacsecConfig] and is not reconciled by
+//! [MacsecHandle::apply]. Change it separately with
+//! [MacsecHandle::set_offload].
 
 mod config;
 mod connection;
