@@ -29,6 +29,11 @@ pub(crate) fn redact_error_message(err_msg: &mut ErrorMessage) {
     err_msg.original_request.clear();
 }
 
+/// Replace key material in a standalone MACsec message with zeros.
+pub(crate) fn redact_macsec_message(message: &mut MacSecMessage) {
+    redact_attributes(&mut message.attributes);
+}
+
 fn redact_attributes(attributes: &mut [MacSecAttribute]) {
     for attribute in attributes {
         match attribute {

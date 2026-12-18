@@ -81,6 +81,11 @@ Applying sends requests sequentially and is neither atomic nor
 cancellation-safe. If execution stops early, earlier changes remain applied;
 re-running the same configuration reconciles the remaining difference.
 
+`NlMacSecApplyRequest::plan()` returns a redacted `NlMacSecPlan` preview.
+`execute_with_report()` returns a redacted `NlMacSecApplyReport`; if execution
+fails after some requests, the partial report is available through
+`NlMacSecError::apply_report()`.
+
 ## Examples
 
 Runnable examples are in the `examples` directory (default `tokio_socket`

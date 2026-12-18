@@ -4,8 +4,9 @@ use std::fmt::Debug;
 
 use futures_util::stream::{FusedStream, Stream};
 use nl_macsec::{
-    NlMacSecApplyRequest, NlMacSecConfig, NlMacSecDumpRequest,
-    NlMacSecGetRequest, NlMacSecHandle, NlMacSecMessageStream,
+    NlMacSecApplyReport, NlMacSecApplyRequest, NlMacSecConfig,
+    NlMacSecDumpRequest, NlMacSecGetRequest, NlMacSecHandle,
+    NlMacSecMessageStream, NlMacSecPlan,
     genetlink::RawGenlMessage,
     packet_core::NetlinkMessage,
     packet_generic::GenlMessage,
@@ -58,6 +59,8 @@ fn public_connection_types_are_nameable() {
     let _: Option<NlMacSecConnection> = None;
     let _: Option<NlMacSecHandle> = None;
     let _: Option<NlMacSecMessageStream> = None;
+    let _: Option<NlMacSecPlan> = None;
+    let _: Option<NlMacSecApplyReport> = None;
     let _: Option<NlMacSecNetlinkMessage> = None;
     let _: Option<MacSecSaAttribute> = None;
     let _: Option<MacSecKey> = None;

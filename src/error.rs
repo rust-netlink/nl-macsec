@@ -5,6 +5,8 @@ use netlink_packet_core::{ErrorMessage, NetlinkMessage};
 use netlink_packet_generic::GenlMessage;
 use netlink_packet_macsec::MacSecMessage;
 
+use crate::plan::NlMacSecApplyReport;
+
 /// Kind of a [NlMacSecError].
 ///
 /// This enum is `#[non_exhaustive]`, a `match` on it needs a wildcard arm.
@@ -50,7 +52,8 @@ impl std::fmt::Display for NlMacSecErrorKind {
 /// breaking callers. Key material in the attached netlink request and in
 /// embedded error messages is redacted before the error is constructed. Use
 /// [`std::error::Error::source`] to inspect the underlying netlink failure
-/// when one is available.
+/// when one is available, and [apply_report](Self::apply_report) to inspect
+/// partial apply progress.
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct NlMacSecError {
@@ -59,6 +62,7 @@ pub struct NlMacSecError {
     errno: Option<i32>,
     netlink_msg: Option<Box<NetlinkMessage<GenlMessage<MacSecMessage>>>>,
     source: Option<Box<dyn std::error::Error + Send + Sync>>,
+    apply_report: Option<Box<NlMacSecApplyReport>>,
 }
 
 impl std::fmt::Display for NlMacSecError {
@@ -84,6 +88,7 @@ impl NlMacSecError {
             errno: None,
             netlink_msg: None,
             source: None,
+            apply_report: None,
         }
     }
 
@@ -99,6 +104,7 @@ impl NlMacSecError {
             errno: None,
             netlink_msg: redact_netlink_message(netlink_msg),
             source: None,
+            apply_report: None,
         }
     }
 
@@ -115,6 +121,7 @@ impl NlMacSecError {
             errno,
             netlink_msg: redact_netlink_message(netlink_msg),
             source: None,
+            apply_report: None,
         }
     }
 
@@ -134,6 +141,7 @@ impl NlMacSecError {
             errno: None,
             netlink_msg: redact_netlink_message(netlink_msg),
             source: Some(Box::new(source)),
+            apply_report: None,
         }
     }
 
@@ -151,6 +159,7 @@ impl NlMacSecError {
             errno: Some(errno),
             netlink_msg: redact_netlink_message(netlink_msg),
             source: Some(Box::new(err)),
+            apply_report: None,
         }
     }
 
@@ -175,6 +184,19 @@ impl NlMacSecError {
     ) -> Option<&NetlinkMessage<GenlMessage<MacSecMessage>>> {
         self.netlink_msg.as_deref()
     }
+
+    /// Return the redacted apply report attached to a failed apply, if any.
+    pub fn apply_report(&self) -> Option<&NlMacSecApplyReport> {
+        self.apply_report.as_deref()
+    }
+
+    pub(crate) fn with_apply_report(
+        mut self,
+        report: NlMacSecApplyReport,
+    ) -> Self {
+        self.apply_report = Some(Box::new(report));
+        self
+    }
 }
 
 fn redact_netlink_message(
@@ -196,10 +218,12 @@ mod tests {
     use netlink_packet_core::{NetlinkMessage, ParseableParametrized};
     use netlink_packet_generic::{GenlHeader, GenlMessage};
     use netlink_packet_macsec::{
-        MacSecAttribute, MacSecMessage, MacSecSaAttribute,
+        MacSecAttribute, MacSecCmd, MacSecKey, MacSecMessage,
+        MacSecSaAttribute, MacSecSalt,
     };
 
     use super::*;
+    use crate::plan::NlMacSecPlan;
 
     // nlmon capture on the `dev` VM of the request emitted by:
     // `ip macsec add macsec0 tx sa 0 xpn 1 salt ... ssci 7 on key ...`
@@ -271,6 +295,36 @@ mod tests {
         assert_eq!(error.errno(), Some(22));
         assert!(error.netlink_message().is_none());
         assert!(std::error::Error::source(&error).is_none());
+    }
+
+    #[test]
+    fn attached_apply_report_is_accessible_and_redacted() {
+        let message = MacSecMessage::from_parts(
+            MacSecCmd::AddTxSa,
+            vec![
+                MacSecAttribute::IfIndex(3),
+                MacSecAttribute::SaConfig(vec![
+                    MacSecSaAttribute::An(0),
+                    MacSecSaAttribute::Key(MacSecKey::new(vec![0xAA; 16])),
+                    MacSecSaAttribute::Salt(MacSecSalt::new([0xBB; 12])),
+                ]),
+            ],
+        );
+        let plan = NlMacSecPlan::from_messages(3, &[message]);
+        let report = NlMacSecApplyReport::new(plan, 0);
+        let error =
+            NlMacSecError::new(NlMacSecErrorKind::KernelError, "apply failed")
+                .with_apply_report(report);
+
+        let attached = error.apply_report().expect("report was not attached");
+        assert_eq!(attached.plan().ifindex(), 3);
+        assert_eq!(attached.completed(), 0);
+        assert!(!attached.is_complete());
+        assert_eq!(attached.remaining().len(), 1);
+
+        let debug = format!("{error:?}");
+        assert!(!debug.contains(&format!("{:?}", vec![0xAAu8; 16])));
+        assert!(!debug.contains(&format!("{:?}", [0xBBu8; 12])));
     }
 
     #[test]

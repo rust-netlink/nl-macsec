@@ -17,7 +17,9 @@ use netlink_proto::NetlinkProtoError;
 
 use crate::{
     NlMacSecConfig, NlMacSecError, NlMacSecErrorKind, NlMacSecState,
-    config::offload_update_message, error::errno_from_code,
+    config::offload_update_message,
+    error::errno_from_code,
+    plan::{NlMacSecApplyReport, NlMacSecPlan},
 };
 
 #[derive(Clone, Debug)]
@@ -325,18 +327,52 @@ impl NlMacSecApplyRequest {
     /// Requests are sent sequentially and applying is neither atomic nor
     /// cancellation-safe. If a request fails or this future is dropped after
     /// some messages were sent, earlier changes remain applied; executing the
-    /// same request again reconciles the remaining difference.
+    /// same request again reconciles the remaining difference. When a request
+    /// fails after the plan is computed, the returned error carries the
+    /// redacted partial [NlMacSecApplyReport] accessible through
+    /// [NlMacSecError::apply_report].
     ///
     /// Applying a configuration for an ifindex which does not exist, or
     /// which is not a MACsec SecY, returns [NlMacSecErrorKind::NotFound].
     pub async fn execute(self) -> Result<(), NlMacSecError> {
+        self.execute_with_report().await.map(|_| ())
+    }
+
+    /// Compute a redacted preview of the netlink requests for the current
+    /// state.
+    ///
+    /// This is a point-in-time preview: executing the request later recomputes
+    /// the current state. Key material in the returned [NlMacSecPlan] is
+    /// redacted.
+    pub async fn plan(&self) -> Result<NlMacSecPlan, NlMacSecError> {
+        let current = self.handle.get_required(self.config.ifindex).await?;
+        let messages = self.config.to_messages(&current)?;
+        Ok(NlMacSecPlan::from_messages(self.config.ifindex, &messages))
+    }
+
+    /// Apply the desired configuration and return a redacted report of the
+    /// completed requests.
+    ///
+    /// See [execute](Self::execute) for the reconciliation, error, atomicity,
+    /// and cancellation semantics. On failure after the plan is computed, the
+    /// returned error carries the partial report through
+    /// [NlMacSecError::apply_report].
+    pub async fn execute_with_report(
+        self,
+    ) -> Result<NlMacSecApplyReport, NlMacSecError> {
         let Self { handle, config } = self;
         let current = handle.get_required(config.ifindex).await?;
         let messages = config.to_messages(&current)?;
+        let plan = NlMacSecPlan::from_messages(config.ifindex, &messages);
+        let mut completed = 0;
         for message in messages {
-            handle.do_request(message).await?;
+            if let Err(err) = handle.do_request(message).await {
+                let report = NlMacSecApplyReport::new(plan, completed);
+                return Err(err.with_apply_report(report));
+            }
+            completed += 1;
         }
-        Ok(())
+        Ok(NlMacSecApplyReport::new(plan, completed))
     }
 }
 

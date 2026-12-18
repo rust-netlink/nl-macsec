@@ -63,6 +63,7 @@ mod connection;
 mod error;
 mod handle;
 mod key;
+mod plan;
 mod redact;
 
 pub use genetlink;
@@ -88,6 +89,7 @@ pub use self::{
         NlMacSecHandle,
     },
     key::{NlMacSecSaKey, NlMacSecSaKeyId},
+    plan::{NlMacSecApplyReport, NlMacSecPlan},
 };
 
 // Compile the examples of the README as doc tests.
