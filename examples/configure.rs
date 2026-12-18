@@ -41,7 +41,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     rx_sc.sa_list = Some(vec![sa(0, 0x82)]);
     config.rx_sc = Some(vec![rx_sc]);
 
-    handle.apply(&config).await?;
+    handle.apply(config).execute().await?;
     println!(
         "applied TX SA 0 and RX SC {sci:016x} with RX SA 0 on ifindex \
          {ifindex}"

@@ -4,7 +4,8 @@ use std::fmt::Debug;
 
 use futures_util::stream::{FusedStream, Stream};
 use nl_macsec::{
-    NlMacSecHandle, NlMacSecMessageStream,
+    NlMacSecApplyRequest, NlMacSecConfig, NlMacSecDumpRequest,
+    NlMacSecGetRequest, NlMacSecHandle, NlMacSecMessageStream,
     genetlink::RawGenlMessage,
     packet_core::NetlinkMessage,
     packet_generic::GenlMessage,
@@ -32,6 +33,24 @@ fn assert_new_connection_signature(
         NlMacSecMessageStream,
     )>,
 ) {
+}
+
+fn assert_request_builders(
+    _: fn(&NlMacSecHandle) -> NlMacSecDumpRequest,
+    _: fn(&NlMacSecHandle) -> NlMacSecGetRequest,
+    _: fn(&NlMacSecHandle, NlMacSecConfig) -> NlMacSecApplyRequest,
+) {
+}
+
+#[test]
+fn public_request_types_are_nameable() {
+    assert_request_builders(
+        NlMacSecHandle::dump,
+        NlMacSecHandle::get,
+        NlMacSecHandle::apply,
+    );
+    let _: fn(NlMacSecGetRequest, u32) -> NlMacSecGetRequest =
+        NlMacSecGetRequest::match_ifindex;
 }
 
 #[test]

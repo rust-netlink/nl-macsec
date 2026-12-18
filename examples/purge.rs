@@ -17,7 +17,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
     config.tx_sa = Some(Vec::new());
     config.rx_sc = Some(Vec::new());
 
-    handle.apply(&config).await?;
+    handle.apply(config).execute().await?;
     println!("removed all TX SAs and RX SCs from ifindex {ifindex}");
     Ok(())
 }

@@ -60,7 +60,7 @@ async fn run() -> Result<(), Box<dyn Error>> {
         Some(vec![sa(0, 0x91), sa(1, 0x92), sa(2, 0x93), sa(3, 0x94)]);
     config.rx_sc = Some(vec![rx_sc]);
 
-    handle.apply(&config).await?;
+    handle.apply(config).execute().await?;
     println!(
         "applied 4 TX SAs and 4 RX SAs for SCI {sci:016x} on ifindex {ifindex}"
     );

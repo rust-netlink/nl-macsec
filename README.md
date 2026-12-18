@@ -11,9 +11,12 @@ with the `rtnetlink` crate.
 
 `NlMacSecHandle::get_all` returns a parsed `NlMacSecState` for each MACsec
 SecY. Filter the vector by `NlMacSecState::ifindex` when needed.
+`NlMacSecHandle::dump().execute()` yields the same SecYs as a stream, and
+`NlMacSecHandle::get().match_ifindex(ifindex).execute()` filters a complete
+dump in userspace rather than performing a kernel lookup.
 
-A complete desired state is applied with a single `NlMacSecHandle::apply`
-call:
+A complete desired state is applied with a single
+`NlMacSecHandle::apply(config).execute()` request:
 
 ```rust,no_run
 use nl_macsec::{
@@ -36,7 +39,7 @@ async fn configure() -> Result<(), Box<dyn std::error::Error>> {
     ])));
     sa.active = Some(true);
     config.tx_sa = Some(vec![sa]);
-    handle.apply(&config).await?;
+    handle.apply(config).execute().await?;
     Ok(())
 }
 ```
@@ -61,7 +64,7 @@ async fn delete() -> Result<(), Box<dyn std::error::Error>> {
     let mut config = NlMacSecConfig::new(3);
     config.tx_sa = Some(Vec::new());
     config.rx_sc = Some(Vec::new());
-    handle.apply(&config).await?;
+    handle.apply(config).execute().await?;
     Ok(())
 }
 ```
@@ -73,6 +76,10 @@ The offload mode is not part of `NlMacSecConfig` and is not reconciled by
 `apply`. Change it separately with
 `NlMacSecHandle::set_offload(ifindex, offload).await`; the kernel requires the
 interface to be down with no configured TX SAs or RX SCs.
+
+Applying sends requests sequentially and is neither atomic nor
+cancellation-safe. If execution stops early, earlier changes remain applied;
+re-running the same configuration reconciles the remaining difference.
 
 ## Examples
 

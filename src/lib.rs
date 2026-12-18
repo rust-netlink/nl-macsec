@@ -12,7 +12,7 @@
 //! [NlMacSecHandle::get_all] returns the parsed [NlMacSecState] of every SecY.
 //! Filter the returned vector by [NlMacSecState::ifindex] when needed.
 //!
-//! A desired state is applied with a single [NlMacSecHandle::apply] call:
+//! A desired state is applied with a single [NlMacSecHandle::apply] request:
 //!
 //! ```no_run
 //! use nl_macsec::{
@@ -35,7 +35,7 @@
 //!     ])));
 //!     sa.active = Some(true);
 //!     config.tx_sa = Some(vec![sa]);
-//!     handle.apply(&config).await?;
+//!     handle.apply(config).execute().await?;
 //!     Ok(())
 //! }
 //! ```
@@ -52,6 +52,11 @@
 //! The offload mode is not part of [NlMacSecConfig] and is not reconciled by
 //! [NlMacSecHandle::apply]. Change it separately with
 //! [NlMacSecHandle::set_offload].
+//!
+//! Applying sends requests sequentially and is neither atomic nor
+//! cancellation-safe. If execution stops early, earlier changes remain
+//! applied; re-running the same configuration reconciles the remaining
+//! difference.
 
 mod config;
 mod connection;
@@ -78,7 +83,10 @@ pub use self::{
     },
     connection::{NlMacSecMessageStream, new_connection_with_socket},
     error::{NlMacSecError, NlMacSecErrorKind},
-    handle::NlMacSecHandle,
+    handle::{
+        NlMacSecApplyRequest, NlMacSecDumpRequest, NlMacSecGetRequest,
+        NlMacSecHandle,
+    },
     key::{NlMacSecSaKey, NlMacSecSaKeyId},
 };
 
