@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: MIT
 
 use nl_macsec::{
-    Connection, GenetlinkError, GenlMessage, MacsecMessage, NetlinkMessage,
-    RawGenlMessage, SocketAddr, UnboundedReceiver,
+    Connection, GenetlinkError, GenlMessage, MacSecMessage, NetlinkMessage,
+    NetlinkUnsolicitedStream, RawGenlMessage,
 };
 
 type MacsecConnection = Connection<RawGenlMessage>;
-type MacsecMessageReceiver =
-    UnboundedReceiver<(NetlinkMessage<RawGenlMessage>, SocketAddr)>;
-type MacsecGenlMessage = NetlinkMessage<GenlMessage<MacsecMessage>>;
+type MacsecMessageReceiver = NetlinkUnsolicitedStream<RawGenlMessage>;
+type MacsecGenlMessage = NetlinkMessage<GenlMessage<MacSecMessage>>;
 type MacsecConnectionError = GenetlinkError;
 
 #[test]

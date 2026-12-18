@@ -5,43 +5,43 @@
 use netlink_packet_core::{NetlinkMessage, NetlinkPayload};
 use netlink_packet_generic::GenlMessage;
 use netlink_packet_macsec::{
-    MacsecAttribute, MacsecMessage, MacsecRxScAttribute, MacsecSaAttribute,
-    MacsecSalt,
+    MacSecAttribute, MacSecKey, MacSecMessage, MacSecRxScAttribute,
+    MacSecSaAttribute, MacSecSalt,
 };
 
 /// Replace key material in `msg` with zeros.
 pub(crate) fn redact_message(
-    msg: &mut NetlinkMessage<GenlMessage<MacsecMessage>>,
+    msg: &mut NetlinkMessage<GenlMessage<MacSecMessage>>,
 ) {
     match &mut msg.payload {
         NetlinkPayload::InnerMessage(genl_msg) => {
             redact_attributes(&mut genl_msg.payload.attributes)
         }
         // Raw bytes of a request can not be redacted reliably.
-        NetlinkPayload::Error(err_msg) => err_msg.header.clear(),
+        NetlinkPayload::Error(err_msg) => err_msg.original_request.clear(),
         NetlinkPayload::Overrun(bytes) => bytes.clear(),
         _ => (),
     }
 }
 
-fn redact_attributes(attributes: &mut [MacsecAttribute]) {
+fn redact_attributes(attributes: &mut [MacSecAttribute]) {
     for attribute in attributes {
         match attribute {
-            MacsecAttribute::SaConfig(sa_attributes) => {
+            MacSecAttribute::SaConfig(sa_attributes) => {
                 redact_sa_attributes(sa_attributes)
             }
-            MacsecAttribute::TxSaList(list) => {
+            MacSecAttribute::TxSaList(list) => {
                 for sa in list {
-                    redact_sa_attributes(&mut sa.attributes);
+                    redact_sa_attributes(sa);
                 }
             }
-            MacsecAttribute::RxScList(list) => {
+            MacSecAttribute::RxScList(list) => {
                 for rxsc in list {
-                    for attribute in &mut rxsc.attributes {
-                        if let MacsecRxScAttribute::SaList(sa_list) = attribute
+                    for attribute in rxsc {
+                        if let MacSecRxScAttribute::SaList(sa_list) = attribute
                         {
                             for sa in sa_list {
-                                redact_sa_attributes(&mut sa.attributes);
+                                redact_sa_attributes(sa);
                             }
                         }
                     }
@@ -52,11 +52,14 @@ fn redact_attributes(attributes: &mut [MacsecAttribute]) {
     }
 }
 
-fn redact_sa_attributes(attributes: &mut [MacsecSaAttribute]) {
+fn redact_sa_attributes(attributes: &mut [MacSecSaAttribute]) {
     for attribute in attributes {
         match attribute {
-            MacsecSaAttribute::Key(key) => key.fill(0),
-            MacsecSaAttribute::Salt(salt) => *salt = MacsecSalt::default(),
+            MacSecSaAttribute::Key(key) => {
+                let len = key.as_bytes().len();
+                *key = MacSecKey::new(vec![0; len]);
+            }
+            MacSecSaAttribute::Salt(salt) => *salt = MacSecSalt::default(),
             _ => (),
         }
     }
@@ -69,26 +72,27 @@ mod tests {
     };
     use netlink_packet_generic::GenlMessage;
     use netlink_packet_macsec::{
-        MacsecAttribute, MacsecCmd, MacsecMessage, MacsecSaAttribute,
-        MacsecSalt,
+        MacSecAttribute, MacSecCmd, MacSecKey, MacSecMessage,
+        MacSecRxScAttribute, MacSecSaAttribute, MacSecSalt, MacSecSci,
     };
 
     use super::*;
 
-    fn request() -> NetlinkMessage<GenlMessage<MacsecMessage>> {
-        NetlinkMessage::from(GenlMessage::from_payload(
-            MacsecMessage::from_parts(
-                MacsecCmd::AddTxSa,
+    fn request() -> NetlinkMessage<GenlMessage<MacSecMessage>> {
+        let mut genl_msg =
+            GenlMessage::from_payload(MacSecMessage::from_parts(
+                MacSecCmd::AddTxSa,
                 vec![
-                    MacsecAttribute::IfIndex(3),
-                    MacsecAttribute::SaConfig(vec![
-                        MacsecSaAttribute::An(0),
-                        MacsecSaAttribute::Key(vec![0x10; 16]),
-                        MacsecSaAttribute::Salt(MacsecSalt::new([0x83; 12])),
+                    MacSecAttribute::IfIndex(3),
+                    MacSecAttribute::SaConfig(vec![
+                        MacSecSaAttribute::An(0),
+                        MacSecSaAttribute::Key(MacSecKey::new(vec![0x10; 16])),
+                        MacSecSaAttribute::Salt(MacSecSalt::new([0x83; 12])),
                     ]),
                 ],
-            ),
-        ))
+            ));
+        genl_msg.set_resolved_family_id(1);
+        NetlinkMessage::from(genl_msg)
     }
 
     #[test]
@@ -99,18 +103,86 @@ mod tests {
         let NetlinkPayload::InnerMessage(genl_msg) = &message.payload else {
             panic!("unexpected payload {message:?}");
         };
-        let MacsecAttribute::SaConfig(attributes) =
+        let MacSecAttribute::SaConfig(attributes) =
             &genl_msg.payload.attributes[1]
         else {
             panic!("unexpected attribute");
         };
         assert!(attributes.iter().any(|attribute| {
-            matches!(attribute, MacsecSaAttribute::Key(key) if key == &vec![0u8; 16])
+            matches!(attribute, MacSecSaAttribute::Key(key) if key.as_bytes() == [0u8; 16])
         }));
         assert!(attributes.iter().any(|attribute| {
             matches!(
                 attribute,
-                MacsecSaAttribute::Salt(salt) if salt.as_bytes() == &[0u8; 12]
+                MacSecSaAttribute::Salt(salt) if salt.as_bytes() == &[0u8; 12]
+            )
+        }));
+    }
+
+    #[test]
+    fn nested_key_material_is_zeroed() {
+        let mut genl_msg =
+            GenlMessage::from_payload(MacSecMessage::from_parts(
+                MacSecCmd::GetTxSc,
+                vec![
+                    MacSecAttribute::TxSaList(vec![vec![
+                        MacSecSaAttribute::An(0),
+                        MacSecSaAttribute::Key(MacSecKey::new(vec![0x11; 16])),
+                        MacSecSaAttribute::Salt(MacSecSalt::new([0x83; 12])),
+                    ]]),
+                    MacSecAttribute::RxScList(vec![vec![
+                        MacSecRxScAttribute::Sci(MacSecSci::from(9)),
+                        MacSecRxScAttribute::SaList(vec![vec![
+                            MacSecSaAttribute::An(0),
+                            MacSecSaAttribute::Key(MacSecKey::new(vec![
+                                0x22;
+                                16
+                            ])),
+                            MacSecSaAttribute::Salt(MacSecSalt::new(
+                                [0x84; 12],
+                            )),
+                        ]]),
+                    ]]),
+                ],
+            ));
+        genl_msg.set_resolved_family_id(1);
+        let mut message = NetlinkMessage::from(genl_msg);
+
+        redact_message(&mut message);
+
+        let NetlinkPayload::InnerMessage(genl_msg) = &message.payload else {
+            panic!("unexpected payload {message:?}");
+        };
+        let MacSecAttribute::TxSaList(tx_sa_list) =
+            &genl_msg.payload.attributes[0]
+        else {
+            panic!("unexpected attribute");
+        };
+        assert!(tx_sa_list[0].iter().any(|attr| {
+            matches!(attr, MacSecSaAttribute::Key(key) if key.as_bytes() == [0u8; 16])
+        }));
+        assert!(tx_sa_list[0].iter().any(|attr| {
+            matches!(
+                attr,
+                MacSecSaAttribute::Salt(salt) if salt.as_bytes() == &[0u8; 12]
+            )
+        }));
+
+        let MacSecAttribute::RxScList(rx_sc_list) =
+            &genl_msg.payload.attributes[1]
+        else {
+            panic!("unexpected attribute");
+        };
+        let MacSecRxScAttribute::SaList(sa_list) = &rx_sc_list[0][1] else {
+            panic!("unexpected attribute");
+        };
+        assert!(sa_list[0].iter().any(|attr| {
+            matches!(attr, MacSecSaAttribute::Key(key) if key.as_bytes() == [0u8; 16])
+        }));
+        assert!(sa_list[0].iter().any(|attr| {
+            matches!(
+                attr,
+                MacSecSaAttribute::Salt(salt) if salt.as_bytes() == &[0u8; 12]
             )
         }));
     }
@@ -118,7 +190,7 @@ mod tests {
     #[test]
     fn echoed_request_is_dropped() {
         let mut error_message = netlink_packet_core::ErrorMessage::default();
-        error_message.header = vec![0x10; 64];
+        error_message.original_request = vec![0x10; 64];
         let mut message = NetlinkMessage::new(
             NetlinkHeader::default(),
             NetlinkPayload::Error(error_message),
@@ -129,7 +201,7 @@ mod tests {
         let NetlinkPayload::Error(error_message) = &message.payload else {
             panic!("unexpected payload {message:?}");
         };
-        assert!(error_message.header.is_empty());
+        assert!(error_message.original_request.is_empty());
     }
 
     #[test]

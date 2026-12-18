@@ -56,8 +56,6 @@ mod key;
 mod redact;
 
 #[doc(no_inline)]
-pub use futures_channel::mpsc::UnboundedReceiver;
-#[doc(no_inline)]
 pub use genetlink::{GenetlinkError, RawGenlMessage};
 #[doc(no_inline)]
 pub use netlink_packet_core::NetlinkMessage;
@@ -65,18 +63,18 @@ pub use netlink_packet_core::NetlinkMessage;
 pub use netlink_packet_generic::GenlMessage;
 #[doc(no_inline)]
 pub use netlink_packet_macsec::{
-    MacSecCipherId, MacSecOffload, MacSecValidate, MacsecAttribute, MacsecCmd,
-    MacsecMessage, MacsecOffloadAttribute, MacsecRxScAttribute,
-    MacsecRxScEntry, MacsecRxScStatsAttribute, MacsecSaAttribute,
-    MacsecSaEntry, MacsecSaStatsAttribute, MacsecSalt, MacsecSecyAttribute,
-    MacsecSecyStatsAttribute, MacsecTxScStatsAttribute,
+    MacSecAttribute, MacSecCipherId, MacSecCmd, MacSecMessage, MacSecOffload,
+    MacSecOffloadAttribute, MacSecRxScAttribute, MacSecRxScStatsAttribute,
+    MacSecSaAttribute, MacSecSaStatsAttribute, MacSecSalt, MacSecSci,
+    MacSecSecyAttribute, MacSecSecyStatsAttribute, MacSecTxScStatsAttribute,
+    MacSecValidate,
 };
 #[doc(no_inline)]
-pub use netlink_proto::Connection;
+pub use netlink_proto::{Connection, NetlinkUnsolicitedStream};
 #[doc(no_inline)]
 pub use netlink_sys::SocketAddr;
 
-#[cfg(feature = "tokio_socket")]
+#[cfg(any(feature = "tokio_socket", feature = "async_io_socket"))]
 pub use self::connection::new_connection;
 pub use self::{
     config::{

@@ -2,7 +2,7 @@
 
 use netlink_packet_core::NetlinkMessage;
 use netlink_packet_generic::GenlMessage;
-use netlink_packet_macsec::MacsecMessage;
+use netlink_packet_macsec::MacSecMessage;
 
 /// Kind of a [MacsecError].
 ///
@@ -50,7 +50,7 @@ pub struct MacsecError {
     kind: ErrorKind,
     msg: String,
     errno: Option<i32>,
-    netlink_msg: Option<NetlinkMessage<GenlMessage<MacsecMessage>>>,
+    netlink_msg: Option<NetlinkMessage<GenlMessage<MacSecMessage>>>,
 }
 
 impl std::fmt::Display for MacsecError {
@@ -76,7 +76,7 @@ impl MacsecError {
     pub(crate) fn with_netlink_message(
         kind: ErrorKind,
         msg: impl Into<String>,
-        netlink_msg: Option<NetlinkMessage<GenlMessage<MacsecMessage>>>,
+        netlink_msg: Option<NetlinkMessage<GenlMessage<MacSecMessage>>>,
     ) -> Self {
         Self {
             kind,
@@ -94,7 +94,7 @@ impl MacsecError {
         kind: ErrorKind,
         msg: impl Into<String>,
         errno: Option<i32>,
-        netlink_msg: Option<NetlinkMessage<GenlMessage<MacsecMessage>>>,
+        netlink_msg: Option<NetlinkMessage<GenlMessage<MacSecMessage>>>,
     ) -> Self {
         Self {
             kind,
@@ -125,7 +125,7 @@ impl MacsecError {
     /// Return the redacted netlink request attached to this error.
     pub fn netlink_message(
         &self,
-    ) -> Option<&NetlinkMessage<GenlMessage<MacsecMessage>>> {
+    ) -> Option<&NetlinkMessage<GenlMessage<MacSecMessage>>> {
         self.netlink_msg.as_ref()
     }
 }
@@ -135,7 +135,7 @@ mod tests {
     use netlink_packet_core::{NetlinkMessage, ParseableParametrized};
     use netlink_packet_generic::{GenlHeader, GenlMessage};
     use netlink_packet_macsec::{
-        MacsecAttribute, MacsecMessage, MacsecSaAttribute,
+        MacSecAttribute, MacSecMessage, MacSecSaAttribute,
     };
 
     use super::*;
@@ -159,7 +159,7 @@ mod tests {
     fn nlmon_request_key_is_redacted_from_errors() {
         let header = GenlHeader::parse(NLMON_ADD_TXSA).unwrap();
         let message =
-            MacsecMessage::parse_with_param(&NLMON_ADD_TXSA[4..], header)
+            MacSecMessage::parse_with_param(&NLMON_ADD_TXSA[4..], header)
                 .unwrap();
         let nl_msg = NetlinkMessage::from(GenlMessage::from_payload(message));
         let error = MacsecError::with_netlink_message(
@@ -181,18 +181,18 @@ mod tests {
         else {
             panic!("unexpected payload");
         };
-        let MacsecAttribute::SaConfig(attributes) =
+        let MacSecAttribute::SaConfig(attributes) =
             &genl_msg.payload.attributes[1]
         else {
             panic!("unexpected attribute");
         };
         assert!(attributes.iter().any(|attribute| {
-            matches!(attribute, MacsecSaAttribute::Key(key) if key == &vec![0u8; 16])
+            matches!(attribute, MacSecSaAttribute::Key(key) if key.as_bytes() == [0u8; 16])
         }));
         assert!(attributes.iter().any(|attribute| {
             matches!(
                 attribute,
-                MacsecSaAttribute::Salt(salt) if salt.as_bytes() == &[0u8; 12]
+                MacSecSaAttribute::Salt(salt) if salt.as_bytes() == &[0u8; 12]
             )
         }));
     }

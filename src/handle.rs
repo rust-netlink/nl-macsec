@@ -9,7 +9,7 @@ use netlink_packet_core::{
     NetlinkPayload,
 };
 use netlink_packet_generic::GenlMessage;
-use netlink_packet_macsec::{MacsecCmd, MacsecMessage};
+use netlink_packet_macsec::{MacSecCmd, MacSecMessage};
 
 use crate::{ErrorKind, MacsecConfig, MacsecError, MacsecState};
 
@@ -35,7 +35,7 @@ impl MacsecHandle {
 
     /// Dump all MACsec SecYs of the current network namespace.
     pub async fn get_all(&self) -> Result<Vec<MacsecState>, MacsecError> {
-        let message = MacsecMessage::new(MacsecCmd::GetTxSc);
+        let message = MacSecMessage::new(MacSecCmd::GetTxSc);
         let mut stream =
             self.request(NLM_F_REQUEST | NLM_F_DUMP, message).await?;
 
@@ -110,9 +110,9 @@ impl MacsecHandle {
     async fn request(
         &self,
         nl_header_flags: u16,
-        message: MacsecMessage,
+        message: MacSecMessage,
     ) -> Result<
-        impl Stream<Item = Result<MacsecMessage, MacsecError>>,
+        impl Stream<Item = Result<MacSecMessage, MacsecError>>,
         MacsecError,
     > {
         let mut nl_msg =
@@ -131,7 +131,7 @@ impl MacsecHandle {
 
     async fn do_request(
         &self,
-        message: MacsecMessage,
+        message: MacSecMessage,
     ) -> Result<(), MacsecError> {
         // A successful request is acknowledged with an `NLMSG_ERROR`
         // message without an error code, which ends the reply stream
@@ -147,14 +147,14 @@ impl MacsecHandle {
 }
 
 fn parse_nl_msg_stream(
-    nl_msg: NetlinkMessage<GenlMessage<MacsecMessage>>,
+    nl_msg: NetlinkMessage<GenlMessage<MacSecMessage>>,
     stream: impl Stream<
         Item = Result<
-            NetlinkMessage<GenlMessage<MacsecMessage>>,
+            NetlinkMessage<GenlMessage<MacSecMessage>>,
             GenetlinkError,
         >,
     >,
-) -> impl Stream<Item = Result<MacsecMessage, MacsecError>> {
+) -> impl Stream<Item = Result<MacSecMessage, MacsecError>> {
     let nl_msg = Arc::new(nl_msg);
 
     stream.filter_map(move |reply| {
@@ -164,33 +164,37 @@ fn parse_nl_msg_stream(
                 let (header, payload) = reply_msg.into_parts();
                 match payload {
                     NetlinkPayload::InnerMessage(genl_msg) => {
-                        let (_genl_hdr, macsec_msg) = genl_msg.into_parts();
+                        let (_genl_hdr, macsec_msg, _family_id) =
+                            genl_msg.into_parts();
                         Some(Ok(macsec_msg))
                     }
                     // An acknowledgement holds no error code and completes
                     // the request.
-                    NetlinkPayload::Error(err) if err.code.is_none() => None,
+                    NetlinkPayload::Error(err) if err.is_ack() => None,
                     NetlinkPayload::Error(err) => {
                         Some(Err(MacsecError::with_errno(
                             ErrorKind::KernelError,
                             netlink_error_message(&err),
-                            err.code.map(|code| errno_from_code(code.get())),
+                            Some(errno_from_code(err.code)),
                             Some((*nl_msg).clone()),
                         )))
                     }
                     // A dump reports its error code in the message which
-                    // ends the dump.
+                    // ends the dump. A zero-sized message without a code is
+                    // a successful end of dump.
                     NetlinkPayload::Done(done) => {
-                        if done.code == 0 {
+                        let code = done.code.unwrap_or(0);
+                        if code == 0 {
                             None
                         } else {
+                            let errno = errno_from_code(code);
                             Some(Err(MacsecError::with_errno(
                                 ErrorKind::KernelError,
                                 format!(
                                     "Netlink dump failed: {}",
-                                    io::Error::from_raw_os_error(-done.code)
+                                    io::Error::from_raw_os_error(errno)
                                 ),
-                                Some(errno_from_code(done.code)),
+                                Some(errno),
                                 Some((*nl_msg).clone()),
                             )))
                         }
@@ -226,18 +230,12 @@ fn parse_nl_msg_stream(
 
 /// Convert a kernel error code into a positive errno.
 fn errno_from_code(code: i32) -> i32 {
-    if code < 0 { -code } else { code }
+    code.saturating_abs()
 }
 
-/// Describe a netlink error by its errno.
+/// Describe a netlink error by its errno and extended ACK message.
 fn netlink_error_message(err: &ErrorMessage) -> String {
-    match err.code {
-        Some(code) => format!(
-            "Netlink error: {}",
-            io::Error::from_raw_os_error(-code.get())
-        ),
-        None => "Netlink error: no error code".to_string(),
-    }
+    format!("Netlink error: {err}")
 }
 
 /// Name the type of `payload` without rendering its content.
@@ -254,21 +252,19 @@ fn payload_type<I>(payload: &NetlinkPayload<I>) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use std::num::NonZeroI32;
-
     use futures_util::stream;
     use netlink_packet_core::{DoneMessage, ErrorMessage, NetlinkHeader};
-    use netlink_packet_macsec::MacsecAttribute;
+    use netlink_packet_macsec::MacSecAttribute;
 
     use super::*;
 
-    type NetlinkMsg = NetlinkMessage<GenlMessage<MacsecMessage>>;
+    type NetlinkMsg = NetlinkMessage<GenlMessage<MacSecMessage>>;
 
     fn inner_message() -> NetlinkMsg {
         NetlinkMessage::from(GenlMessage::from_payload(
-            MacsecMessage::from_parts(
-                MacsecCmd::GetTxSc,
-                vec![MacsecAttribute::IfIndex(3)],
+            MacSecMessage::from_parts(
+                MacSecCmd::GetTxSc,
+                vec![MacSecAttribute::IfIndex(3)],
             ),
         ))
     }
@@ -282,7 +278,7 @@ mod tests {
 
     fn error(code: i32) -> NetlinkMsg {
         let mut error_message = ErrorMessage::default();
-        error_message.code = NonZeroI32::new(code);
+        error_message.code = code;
         NetlinkMessage::new(
             NetlinkHeader::default(),
             NetlinkPayload::Error(error_message),
@@ -291,7 +287,7 @@ mod tests {
 
     fn done(code: i32) -> NetlinkMsg {
         let mut done_message = DoneMessage::default();
-        done_message.code = code;
+        done_message.code = Some(code);
         NetlinkMessage::new(
             NetlinkHeader::default(),
             NetlinkPayload::Done(done_message),
@@ -300,7 +296,7 @@ mod tests {
 
     async fn parse_replies(
         replies: Vec<NetlinkMsg>,
-    ) -> Vec<Result<MacsecMessage, MacsecError>> {
+    ) -> Vec<Result<MacSecMessage, MacsecError>> {
         let replies: Vec<Result<NetlinkMsg, GenetlinkError>> =
             replies.into_iter().map(Ok).collect();
         parse_nl_msg_stream(inner_message(), stream::iter(replies))
@@ -310,9 +306,17 @@ mod tests {
 
     #[tokio::test]
     async fn acknowledgement_and_done_are_not_errors() {
-        let replies =
-            parse_replies(vec![inner_message(), done(0), acknowledgement()])
-                .await;
+        let empty_done = NetlinkMessage::new(
+            NetlinkHeader::default(),
+            NetlinkPayload::Done(DoneMessage::empty()),
+        );
+        let replies = parse_replies(vec![
+            inner_message(),
+            done(0),
+            empty_done,
+            acknowledgement(),
+        ])
+        .await;
 
         assert_eq!(replies.len(), 1);
         assert!(replies[0].is_ok());
